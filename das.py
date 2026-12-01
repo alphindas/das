@@ -115,6 +115,7 @@ def think(user_text):
         messages=[history[0]] + history[1:][-20:],  # system prompt + last 20 turns
         max_tokens=1024,
         temperature=0.6,
+        reasoning_effort="low",
     )
     reply = (resp.choices[0].message.content or "").strip()
     history.append({"role": "assistant", "content": reply})
