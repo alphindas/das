@@ -1,0 +1,8 @@
+openwakeword
+onnxruntime
+sounddevice
+soundfile
+numpy
+requests
+groq
+python-dotenv
