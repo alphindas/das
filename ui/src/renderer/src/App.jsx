@@ -1,0 +1,183 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import Orb from './orb/Orb'
+import ToolIcon from './orb/ToolIcon'
+import { STATES, stateIndex } from './orb/states'
+import { createSocketSource } from './connection/socket'
+import { createDemoSource } from './connection/demo'
+import { initialUiState, uiReducer } from './appState'
+import TitleBar from './components/TitleBar'
+import Captions from './components/Captions'
+import ApprovalBar from './components/ApprovalBar'
+import SidePanel from './components/SidePanel'
+import Settings from './components/Settings'
+
+const STATUS_NOTES = {
+  offline: 'Backend offline, retrying…',
+  no_token: 'No backend token yet. Is the backend running?',
+  rejected: 'Backend refused the connection token, retrying…',
+  online: ''
+}
+
+function clamp01(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? Math.min(1, Math.max(0, number)) : 0
+}
+
+export default function App() {
+  const [ui, dispatch] = useReducer(uiReducer, initialUiState)
+  const [settings, setSettings] = useState(null)
+  const [status, setStatus] = useState('offline')
+  const [demoPaused, setDemoPaused] = useState(false)
+  const [openPanel, setOpenPanel] = useState(null) // null, 'activity' or 'settings'
+
+  const sourceRef = useRef(null) // the demo or the real connection
+  const answeredRef = useRef(new Set()) // approval ids already answered
+  // Fast-changing values the orb reads every frame. Not React state on purpose.
+  const liveRef = useRef({ mic: 0, speech: 0, tokenRate: 0, levelsAt: 0, fps: 0 })
+
+  // Desktop settings are owned by the Electron main process.
+  useEffect(() => {
+    window.das.getSettings().then(setSettings)
+    return window.das.onSettingsChanged(setSettings)
+  }, [])
+
+  const demo = settings?.demo
+
+  // Start either the demo or the real connection, never both.
+  useEffect(() => {
+    if (demo === undefined) return undefined // settings not loaded yet
+
+    const live = liveRef.current
+    Object.assign(live, { mic: 0, speech: 0, tokenRate: 0, levelsAt: 0 })
+    dispatch({ type: 'reset' })
+    answeredRef.current.clear()
+
+    function handleMessage(message) {
+      if (message.type === 'levels') {
+        live.mic = clamp01(message.mic)
+        live.speech = clamp01(message.speech)
+        live.levelsAt = performance.now()
+        return
+      }
+      if (message.type === 'tokens') {
+        live.tokenRate = Math.max(0, Number(message.rate) || 0)
+        return
+      }
+      if (message.type === 'state' && message.state !== 'thinking') live.tokenRate = 0
+      dispatch({ type: 'message', message })
+    }
+
+    function handleStatus(next) {
+      setStatus(next)
+      if (next !== 'online') {
+        live.tokenRate = 0
+        answeredRef.current.clear()
+        dispatch({ type: 'disconnected' })
+      }
+    }
+
+    let source
+    if (demo) {
+      setStatus('demo')
+      setDemoPaused(false)
+      source = createDemoSource({ onMessage: handleMessage, onPaused: setDemoPaused })
+    } else {
+      setStatus('offline')
+      source = createSocketSource({
+        getToken: () => window.das.getBackendToken(),
+        onMessage: handleMessage,
+        onStatus: handleStatus
+      })
+    }
+    sourceRef.current = source
+
+    return () => {
+      source.stop()
+      sourceRef.current = null
+    }
+  }, [demo])
+
+  // Keys: Esc closes panels. In demo mode, 1-8 jump to a state and Space pauses.
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (event.key === 'Escape') {
+        setOpenPanel(null)
+        return
+      }
+      if (!demo || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+
+      if (event.key >= '1' && event.key <= '8') {
+        sourceRef.current?.jumpTo(Number(event.key) - 1)
+      } else if (event.key === ' ' && !event.target.closest('button, input, select')) {
+        event.preventDefault()
+        sourceRef.current?.togglePause()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [demo])
+
+  const answerApproval = useCallback((id, ok) => {
+    // One answer per approval. This is checked here, not only by disabling the
+    // buttons, because two very fast clicks can arrive before React re-renders.
+    if (answeredRef.current.has(id)) return
+    answeredRef.current.add(id)
+
+    // Mark it first: the demo answers immediately, and a second click must not
+    // send a second answer.
+    dispatch({ type: 'approval_sending', id })
+    const sent = sourceRef.current?.send({ type: 'approve', id, ok })
+    if (!sent) dispatch({ type: 'disconnected' })
+  }, [])
+
+  const stateInfo = STATES[stateIndex(ui.orbState)]
+  const waiting = ui.approvals.filter((a) => a.status === 'pending' || a.status === 'sending')
+
+  let note = STATUS_NOTES[status] ?? ''
+  if (status === 'demo') {
+    note = demoPaused ? 'Demo paused · Space resumes · 1–8 jump' : 'Demo · 1–8 jump · Space pauses'
+  }
+
+  function togglePanel(name) {
+    setOpenPanel((current) => (current === name ? null : name))
+  }
+
+  return (
+    <div className="app" data-state={ui.orbState} style={{ '--accent': stateInfo.color }}>
+      <TitleBar
+        demo={Boolean(demo)}
+        openPanel={openPanel}
+        waitingCount={waiting.length}
+        onToggle={togglePanel}
+      />
+
+      <main className="stage">
+        <div className="orb-area">
+          <div className="halo" />
+          <Orb state={ui.orbState} liveRef={liveRef} />
+          <ToolIcon tool={ui.tool} visible={ui.orbState === 'tool'} />
+        </div>
+
+        <div className="status">
+          <span className="status-label">{stateInfo.label}</span>
+          <span className="status-note">{note}</span>
+        </div>
+
+        <ApprovalBar waiting={waiting} onAnswer={answerApproval} />
+        <Captions history={ui.history} errorMessage={ui.errorMessage} />
+      </main>
+
+      {openPanel === 'activity' && (
+        <SidePanel
+          ui={ui}
+          liveRef={liveRef}
+          onAnswer={answerApproval}
+          onClose={() => setOpenPanel(null)}
+        />
+      )}
+      {openPanel === 'settings' && settings && (
+        <Settings settings={settings} onClose={() => setOpenPanel(null)} />
+      )}
+    </div>
+  )
+}
