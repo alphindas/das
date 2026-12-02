@@ -32,6 +32,7 @@ from googleapiclient.errors import HttpError
 from backend import config
 from backend.tools import google_auth
 from backend.tools.base import Tool, ToolError
+from backend.tools.contacts import load_contacts
 
 MAX_BODY_CHARS = 4000            # the longest email DAS will send (it is also shown in full)
 MAX_SUBJECT_CHARS = 200
@@ -156,25 +157,14 @@ def read_email(email_id):
 
 
 # ---------- sending mail ----------
-def load_contacts():
-    """secrets/contacts.json: {"priya": "priya@example.com"}. Missing file = no contacts."""
-    try:
-        data = json.loads(config.CONTACTS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {str(k).casefold().strip(): v.strip() for k, v in data.items()
-            if isinstance(v, str) and _ADDRESS.match(v.strip())}
-
-
 def resolve_recipient(to):
     """An address, or a contact name from secrets/contacts.json, as a plain checked address."""
     to = to.strip()
     if _NEWLINE.search(to):
         raise ToolError("That recipient is not valid.")
     if "@" not in to:
-        address = load_contacts().get(to.casefold())
+        entry = load_contacts().get(to.casefold())
+        address = entry["email"] if entry else None
         if address is None:
             raise ToolError("There is no contact with that name. Ask the user for the email address "
                             "(or they can add the name to secrets/contacts.json).")

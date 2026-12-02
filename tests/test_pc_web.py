@@ -132,7 +132,7 @@ def schema_of(name):
 
 
 def test_only_the_six_apps_can_be_opened():
-    assert set(pc.APPS) == {"notepad", "calculator", "explorer", "chrome", "vscode", "settings"}
+    assert set(pc.APPS) == {"notepad", "calculator", "explorer", "chrome", "vscode", "settings"}   # no WhatsApp app
     for bad in ("cmd", "powershell", "C:\\Windows\\System32\\cmd.exe", "chrome --remote-debugging-port=1"):
         with pytest.raises(ToolError):
             validate_args(schema_of("open_app"), {"app": bad})
@@ -140,10 +140,11 @@ def test_only_the_six_apps_can_be_opened():
 
 def test_open_site_opens_only_the_fixed_addresses(monkeypatch):
     opened = []
-    monkeypatch.setattr(pc.webbrowser, "open", opened.append)
+    monkeypatch.setattr(pc.webbrowser, "open", lambda url: opened.append(url) or True)
     for site, url in {"google": "https://www.google.com", "youtube": "https://www.youtube.com",
                       "facebook": "https://www.facebook.com", "instagram": "https://www.instagram.com",
-                      "gmail": "https://mail.google.com", "mail": "https://mail.google.com"}.items():
+                      "gmail": "https://mail.google.com", "mail": "https://mail.google.com",
+                      "whatsapp": "https://web.whatsapp.com"}.items():
         validate_args(schema_of("open_site"), {"site": site})
         pc.open_site(site)
         assert opened[-1] == url
@@ -315,3 +316,27 @@ def test_search_without_a_key_or_with_errors_is_a_tool_error(monkeypatch):
         monkeypatch.setattr(web.requests, "post", lambda *a, _s=status, **k: FakePost(_s))
         with pytest.raises(ToolError, match=message):
             web.web_search("x")
+
+
+def test_open_site_says_nothing_opened_when_the_browser_did_not_start(monkeypatch):
+    monkeypatch.setattr(pc.webbrowser, "open", lambda url: False)
+    with pytest.raises(ToolError) as error:
+        pc.open_site("whatsapp")
+    assert "Nothing was opened" in str(error.value)
+
+
+def test_open_site_survives_a_browser_that_raises(monkeypatch):
+    def boom(url):
+        raise OSError("no browser")
+    monkeypatch.setattr(pc.webbrowser, "open", boom)
+    with pytest.raises(ToolError):
+        pc.open_site("google")
+
+
+def test_open_whatsapp_opens_whatsapp_web_only(monkeypatch):
+    opened = []
+    monkeypatch.setattr(pc.webbrowser, "open", lambda url: opened.append(url) or True)
+    assert pc.open_site("whatsapp") == "Opened whatsapp in the browser."
+    assert opened == ["https://web.whatsapp.com"]
+    assert "whatsapp" in schema_of("open_site")["properties"]["site"]["enum"]
+    assert "വാട്സ്ആപ്പ്" in next(t for t in pc.TOOLS if t.name == "open_site").description

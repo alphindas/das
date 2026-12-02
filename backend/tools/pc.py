@@ -51,11 +51,24 @@ SITES = {
     "instagram": "https://www.instagram.com",
     "gmail": "https://mail.google.com",
     "mail": "https://mail.google.com",
+    "whatsapp": "https://web.whatsapp.com",
 }
 
 
+def launch_in_browser(url):
+    """Open an address in the default browser. webbrowser.open returns False when the launch
+    failed; then nothing opened, and we must not say it did. (If it returns True, Windows
+    accepted the request. Whether the page then loads is up to the browser.)"""
+    try:
+        launched = webbrowser.open(url)
+    except Exception:
+        launched = False
+    if not launched:
+        raise ToolError("Could not start the browser. Nothing was opened.")
+
+
 def open_site(site):
-    webbrowser.open(SITES[site])    # the address comes only from the table above
+    launch_in_browser(SITES[site])    # the address comes only from the table above
     return f"Opened {site} in the browser."
 
 
@@ -174,7 +187,7 @@ TOOLS = [
         name="open_site", group="pc", risk="local", icon="browser", func=open_site,
         description=("Open one of these websites in the default browser: google (ഗൂഗിൾ), youtube "
                      "(യൂട്യൂബ്), facebook (ഫേസ്ബുക്ക്), instagram (ഇൻസ്റ്റാഗ്രാം), gmail or mail (Gmail, "
-                     "മെയിൽ). Only these sites. This cannot open any other address."),
+                     "മെയിൽ), whatsapp (WhatsApp Web, വാട്സ്ആപ്പ്). Only these sites. This cannot open any other address."),
         parameters={"type": "object", "properties": {
             "site": {"type": "string", "enum": list(SITES), "description": "which site"}},
             "required": ["site"]},

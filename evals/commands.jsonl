@@ -32,3 +32,7 @@
 {"id": 32, "text": "Am I free on Friday afternoon?", "expected": "list_events", "lang": "en"}
 {"id": 33, "text": "Add a meeting with the design team tomorrow at 3 PM", "expected": "create_event", "lang": "en"}
 {"id": 34, "text": "നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡെന്റിസ്റ്റ് അപ്പോയിന്റ്മെന്റ് കലണ്ടറിൽ ചേർക്കൂ", "expected": "create_event", "lang": "ml"}
+{"id": 35, "text": "Send a WhatsApp message to Rahul saying I'm reaching in ten minutes", "expected": "whatsapp_draft", "lang": "en"}
+{"id": 36, "text": "രാഹുലിന് വാട്സ്ആപ്പിൽ ഒരു മെസ്സേജ് അയക്കൂ, ഞാൻ ഉടനെ എത്തും എന്ന് പറയൂ", "expected": "whatsapp_draft", "lang": "ml"}
+{"id": 37, "text": "വാട്സ്ആപ്പ് തുറക്കൂ", "expected": "open_site", "lang": "ml"}
+{"id": 38, "text": "Open WhatsApp", "expected": "open_site", "lang": "en"}

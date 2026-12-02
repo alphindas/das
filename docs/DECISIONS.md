@@ -434,3 +434,78 @@ note the model name in the results file (it is saved there). The tool list is al
 **Follow-up (Phase 9): `brain/router.py`** to send simple requests to the small model and only
 use the big one when needed. That is also the real fix for the daily limit.
 
+## WhatsApp drafts (2026-12-02, between Phase 5 and Phase 8)
+
+**New build order: WhatsApp -> 8 -> 9 -> 7 -> 6.** Phase 7 (coding help) and Phase 6 (job agent)
+are postponed until after memory/briefing and the proof phase (evals, numbers, demo), because
+the proof phase needs a finished, measurable assistant and neither of those two is needed for
+it. `CLAUDE.md` is updated to match.
+
+**What:** `open_site` can open WhatsApp Web (`whatsapp`; Malayalam name വാട്സ്ആപ്പ്). A new tool
+`whatsapp_draft(contact, text)` (risk `local`) opens WhatsApp Web's chat link
+`https://web.whatsapp.com/send?phone=<number>&text=<text>`, so the chat opens with the message
+typed in. **DAS never sends: Alphin presses Send.** (First version used the desktop app and
+`wa.me`; see "Change" below.) Files: `backend/tools/whatsapp.py`, `backend/tools/contacts.py`.
+
+**Rules**
+
+- **The phone number comes only from `secrets/contacts.json`.** The model passes a contact
+  *name*; a number in the arguments is refused, and an extra `phone` argument is rejected by the
+  schema. A web page or an email cannot supply a number, because nothing but the file is read.
+  The number is looked up in `prepare`, before any question, so the question shows the exact number.
+- **Approval:** the existing rule. It is `local`, so it asks only when untrusted text (a web page,
+  the clipboard, an email) was read earlier in the same turn; the question then names the contact
+  and the number, and the card shows the whole text. Otherwise it just opens the draft: nothing
+  leaves the PC until Alphin presses Send in WhatsApp.
+- The message is URL-encoded, so the text cannot change the address (tested with `&phone=` and `#`).
+- Marked `private`: the message and contact stay off the console, like mail.
+- `contacts.json` changed shape, **backward compatible**: an entry is the old plain email string,
+  or `{"email": "...", "phone": "+91..."}`. Phone numbers must be international format; others are
+  ignored. Email and WhatsApp share one loader.
+
+**Why there is no full WhatsApp automation (reading chats, sending by itself)**
+
+- There is **no official API for personal accounts**. The WhatsApp Business / Cloud API is for
+  registered businesses with their own number and approved message templates, not for someone's
+  own chats.
+- The ways to automate a personal account (reverse-engineered libraries, WhatsApp Web scraping,
+  UI-clicking bots) **break WhatsApp's terms of service and risk a permanent ban** of the number
+  Alphin uses every day. They also break whenever WhatsApp changes, and a bot that reads chats
+  would be reading untrusted text with the power to send, which is the worst case for prompt
+  injection.
+- A draft opened by an official link keeps a human in the loop for every message, which also fits
+  the rule that DAS asks before anything leaves the PC.
+
+**Privacy note:** opening the link makes the browser request `web.whatsapp.com` with the message
+in the address, so WhatsApp (Meta) sees the draft text and the number when the link opens, as it
+would when anyone opens such a link.
+
+**Not done:** reading WhatsApp messages (not possible officially), groups, sending to a number
+that is not in `contacts.json`, attachments. Evals: 3 new commands (ids 35-37); not yet measured
+(see the rate-limit note above).
+
+**Change: WhatsApp Web only, no desktop app (2026-12-02).**
+
+- *Why:* on Alphin's PC the desktop app's `whatsapp:` link does nothing, but Windows still reports
+  the launch as accepted, so DAS said "opened WhatsApp" when nothing happened. A protocol launch
+  has no way to tell us whether the app really started, so it cannot be made reliable.
+- **WhatsApp is removed from the `open_app` allow-list** (back to six apps). "Open WhatsApp" now
+  uses `open_site` with `https://web.whatsapp.com`.
+- **`whatsapp_draft` uses `https://web.whatsapp.com/send?phone=<digits>&text=<url-encoded>`**
+  instead of `wa.me`. `wa.me` first shows a page that pops up "open the desktop app?"; the Web
+  link opens the chat directly in the browser. The rules are unchanged: the number comes only from
+  `secrets/contacts.json`, the text is URL-encoded (it cannot add a parameter or change the address),
+  nothing is ever sent, Alphin presses Send, and it asks first only if untrusted text was read.
+  Alphin must be logged in to WhatsApp Web (QR code) once; if not, WhatsApp Web shows the login
+  page and keeps the draft link, which is why the result says "opened WhatsApp Web", not "sent".
+- **DAS never says something opened unless the launch call succeeded.** `launch_in_browser`
+  (in `pc.py`, shared by `open_site` and `whatsapp_draft`) checks what `webbrowser.open` returns:
+  `False` becomes a tool error, "Could not start the browser. Nothing was opened.". The system
+  prompt also says: never say something was opened, sent or done unless the tool result says so,
+  and tell the user when a result starts with "Error". Limit: when Windows accepts the request the
+  call returns `True`; DAS cannot see whether the page then loaded. A browser launch is far more
+  reliable than an app protocol, but this check is "the launch was accepted", not proof.
+- Evals: #37 now expects `open_site` (was `open_app`), and #38 ("Open WhatsApp") was added.
+- Alternative kept for later: the desktop app, once there is a launch that can be verified (for
+  example starting the app's real `.exe` and checking the process exists).
+

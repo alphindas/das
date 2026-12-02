@@ -43,6 +43,8 @@ das/
       pc.py                # open apps, files, volume, screenshot, clipboard
       web.py               # web search + page read
       mail_calendar.py     # Gmail + Google Calendar (confirm before send)
+      whatsapp.py          # opens a WhatsApp DRAFT (click-to-chat link); never sends
+      contacts.py          # secrets/contacts.json: the only source of emails and phone numbers
       jobs.py              # job search, resume tailoring, recruiter drafts
       code.py              # run commands in WSL, drive Claude Code CLI
     memory/
@@ -93,9 +95,12 @@ language, mic.
 3. Particle UI: Electron app + WebSocket state, orb states above, captions, tray icon,
    auto-start with Windows.
 4. Tools + MCP: PC control and web search, approval gate, injection guard.
-5. Email + calendar.
-6. Job agent.
-7. Coding help via WSL + Claude Code CLI.
+5. Email + calendar (done). Then WhatsApp drafts (done, "5b"): official click-to-chat link only.
+6. Job agent. (Postponed.)
+7. Coding help via WSL + Claude Code CLI. (Postponed.)
 8. Memory + daily briefing + proactive notices.
 9. Proof: evals (tool-choice accuracy, Malayalam STT accuracy, latency p50/p95),
    Langfuse dashboard, README with numbers, architecture diagram, 60-second demo video.
+
+**Build order now: WhatsApp -> 8 -> 9 -> 7 -> 6.** (Phases 6 and 7 are postponed until after
+the proof phase. The numbers keep their meaning.) Phase 9 also gets `brain/router.py`.
