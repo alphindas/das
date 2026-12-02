@@ -8,6 +8,10 @@ from backend.voice_loop import Assistant
 
 
 def main():
+    # A console that cannot show Malayalam must not crash a turn: print "?" instead.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     assistant = Assistant()
     ui = UiServer(
         on_approve=assistant.gate.resolve,

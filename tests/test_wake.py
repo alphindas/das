@@ -127,7 +127,7 @@ def test_speaker_is_closed_whenever_dass_waits_for_the_wake_word(monkeypatch):
         return 5.0
 
     class FakeTurn:
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
             pass
 
         def run(self, user_text=None, fixed_reply=None):

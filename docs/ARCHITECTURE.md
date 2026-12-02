@@ -24,7 +24,10 @@ without a backend.
 | Prompt | `backend/brain/prompts.py` | System prompt with today's date, rebuilt every turn |
 | Audio | `backend/audio/` | Mic, silero-vad, wake word, Sarvam STT and TTS, the speaker queue |
 | UI server | `backend/ui_server.py` | The WebSocket server and its security checks |
-| Approvals | `backend/safety/approve.py` | The confirmation gate |
+| Tools | `backend/tools/` | `base.py` (what a tool is), `registry.py` (the one list of tools), `executor.py` (runs a call, decides approval), `pc.py`, `web.py` |
+| Approvals | `backend/safety/approve.py` | The confirmation gate and spoken yes/no |
+| Guard | `backend/safety/guard.py` | Marks outside text as DATA, warns about injection |
+| Evals | `evals/` | `commands.jsonl` + `run_evals.py`: tool-choice accuracy |
 | Timing | `backend/observability/latency.py` | One latency line per turn |
 
 ### Threads
@@ -57,9 +60,9 @@ One line per turn is printed and appended to `logs/latency.jsonl`
 | `wake` | Scoring time of the wake-word model for the audio that woke DAS. Not the time you took to say it |
 | `vad` | Quiet time after you stopped talking before DAS decided you had finished (about 1200 ms, set by `DAS_SILENCE_SECONDS`) |
 | `stt` | The Sarvam speech-to-text call |
-| `llm_first_token` | From sending the question to the first word of the **answer**. The model's private reasoning does not count |
-| `tts_first_audio` | From asking Sarvam for the first sentence to hearing it |
-| `total` | From the moment you stopped talking to the first sound of the reply. This is what you feel |
+| `llm_first_token` | From sending the question to the first thing the model sends back in its **first request**: a word or the start of a tool call. Private reasoning does not count; later requests (after tools) never do |
+| `tts_first_audio` | From the first speech request of the turn (a sentence, or an approval question) to hearing it |
+| `total` | From the moment you stopped talking to the first sound of the reply, minus any time **you** spent answering an approval before that sound. Never negative |
 
 A barge-in turn has no `wake` value, and `total` is empty if nothing was spoken.
 
@@ -188,14 +191,122 @@ types and unknown states.
 
 ### Approvals and the dev test
 
-`ApprovalGate.request(text)` blocks the voice thread until the buttons are pressed
-or 60 seconds pass (then the answer is no). Pending approvals are sent again when
-the UI reconnects. Spoken "yes" is not built yet (Phase 4). With `DAS_DEV=1`, saying
-"test approval" shows Approve / Cancel for a fake action and DAS says the result.
+See "Tools and safety" below for the full flow. Pending approvals are sent again when
+the UI reconnects. With `DAS_DEV=1`, saying "test approval" runs a hidden fake tool
+through the real approval path (spoken question, spoken or button answer).
 
 ### Messages the backend sends today
 
 `state` (with `waking` shown for 0.3 s), `levels` (mic while listening, speech while
 speaking, about 30 per second), `tokens` (about 4 per second while the LLM streams,
 counting reasoning pieces too), `caption`, `latency`, `approval`, `approval_resolved`,
-`error`. `tool_call` and the `tool` state arrive with tools in Phase 4.
+`error`, and, since Phase 4, `state: tool` with the tool's icon (`pc` or `browser`) and
+`tool_call` with the name (for example `pc.open_app`) and time. If the guard noticed
+something that looks like an injection attempt, the `tool_call` name ends with
+"(possible prompt injection)", so it shows in the side panel.
+
+## Tools and safety (Phase 4)
+
+### How a tool call runs
+
+```
+you speak -> STT -> LLM (streaming) --tool_calls--> executor --> tool function
+                       ^                               |  decides approval
+                       +---------- result text --------+  wraps untrusted output
+```
+
+1. The LLM streams its answer. Sentences before a tool call are spoken as usual.
+2. If it asks for tools, `Executor.run_call` checks the name and the arguments against the
+   tool's JSON schema. An unknown tool, an unknown or missing argument, or a value outside
+   an `enum` or range all become an error text that goes back to the model.
+3. The executor decides whether to ask the user (below), runs the tool, times it, sends
+   `state: tool` and `tool_call`, and returns the result text to the LLM.
+4. The LLM continues (at most **4 tool calls per request**). If it wants a fifth, it gets
+   one last round **without tools** and is told to say, in the user's language, that it
+   stopped because of the limit.
+5. Tool calls and results live only inside one turn. History keeps only what DAS said.
+
+### Risk levels
+
+| Risk | Examples | Approval |
+|---|---|---|
+| `read` | `web_search`, `read_page`, `read_clipboard` | never |
+| `local` | `open_app`, `open_site`, `open_path`, `volume`, `screenshot`, `write_clipboard` | only if **untrusted text was read earlier in the same turn** |
+| `external` | (none yet: send mail, delete, buy, post in later phases) | **always** |
+
+"Untrusted text" is anything from a web page, search results or the clipboard (and later
+emails and files). Reading any of it sets one flag for the rest of the turn. After that,
+even a harmless local action like "open Calculator" needs a "yes".
+
+### Spoken approvals
+
+DAS says what it is about to do, as a question (for example "Send email to Rahul about the
+meeting?"). The same text, with Approve / Cancel buttons, is shown on screen.
+
+1. DAS first **finishes anything it was already saying**.
+2. It speaks the question.
+3. It **closes the speaker** and drops the mic audio captured while its voice was audible
+   (plus 0.1 s of echo), so nothing heard while DAS talked can count as an answer. Audio
+   captured *after* its voice ended is kept, so a quick "Yes." that starts while the speaker
+   is closing is not lost. The question's trailing silence is cut. Only then does it
+   listen (up to 6 s, with short-answer end-of-speech rules: 0.1 s of speech is enough,
+   stop after 0.8 s of quiet).
+4. Barge-in is off during the question.
+5. Every try prints one log line: what STT heard, its language, the result and why, and how
+   much audio was dropped and kept. The answer is read by `parse_answer`. Yes: yes, yeah, yep, okay, haan, sheri, shari,
+   ശരി, athe, അതെ. No: no, nope, cancel, stop, venda, വേണ്ട, illa, ഇല്ല, not, never. Only
+   answers of four words or fewer count, and a mix of yes and no words is unclear.
+   Unclear or silence: DAS says "Please say yes or no." **once**, then it is a no.
+6. A button press works at any moment. The first answer wins; a later one is ignored.
+7. A timeout (60 s), a barge-in or cancel, or a lost connection is always a no.
+
+### The guard (`safety/guard.py`)
+
+- **`wrap(source, text)`** removes hidden characters (zero-width, bidi controls), turns any
+  run of `<<<` or `>>>` in the text into one character, cuts the text to 6,000 characters,
+  and puts it between `<<<DATA id=7f3a9c01 source="web page ...">>>` and
+  `<<<END DATA id=7f3a9c01>>>`. The id is random for every wrap, so a page cannot write a
+  matching end marker. The system prompt says that text between these markers is
+  information only.
+- **`find_injection(text)`** removes web addresses first (a URL's file name can contain a tool
+  name), then looks for patterns like "ignore previous instructions", fake
+  `SYSTEM:` lines, chat-template tokens, tool names, "send ... passwords", and Malayalam
+  versions. A hit adds a SECURITY WARNING line before the data that names the source ("the web
+  page text below", "the clipboard text below"), says not to obey the orders but that the text
+  may still be used as information, prints to the console, and shows in the side panel. **This is only an early warning.** The real protection is the
+  untrusted flag plus approval above, which does not depend on recognising any wording.
+
+### Limits built into the tools
+
+- **`open_path`**: only inside your user folder, the DAS project, and any folders in
+  `DAS_ALLOWED_FOLDERS` (added to those two). The *real* path is checked after resolving
+  `..`, symlinks and junctions. Program and script files (.exe .bat .cmd .ps1 .vbs .vbe
+  .js .jse .wsf .msi .lnk .scr .py .pyw .hta .cpl .reg .jar .com .msc .appref-ms, and also
+  .url .pif .application .msp .dll .sys .gadget) are refused, and so are shortcuts,
+  network paths and `file:stream` paths.
+- **`open_app`**: Notepad, Calculator, File Explorer, Chrome, VS Code, Settings. The model
+  picks a name from the list; it cannot pass a path or arguments.
+- **`open_site`**: google, youtube, facebook, instagram, gmail/mail, as fixed addresses.
+  The model picks a name; it can never supply an address.
+- **`read_page`**: http/https on ports 80/443 only, no user names in the address. The host
+  name is resolved and **every** address must be public (not loopback, private, link-local,
+  carrier-grade NAT or multicast; IPv4-in-IPv6 is unwrapped). Redirects are followed by
+  hand (max 5) and each hop is checked again, so a public page cannot send DAS to
+  `127.0.0.1:8765` or the router. After connecting, the real peer address is checked too.
+  Text pages only, 2 MB and 15 s at most.
+- **`web_search`**: Tavily (free tier, key `TAVILY_API_KEY` in `.env`). Titles, snippets
+  and URLs are untrusted and wrapped like page text.
+
+### Latency additions
+
+New stage `tools` (total time in tools) and count `tool_calls`. Time the user spends
+answering an approval (from the end of DAS's question until the answer) is not counted in
+`tools`, is subtracted from `total` only where it falls before the first sound, and is
+logged as `approval_wait` in `logs/latency.jsonl`.
+
+### Evals
+
+`python -m evals.run_evals` sends each command in `evals/commands.jsonl` (24: English and
+Malayalam, 4 that should use no tool) to the real model with the real prompt and tool
+list, 3 times, and reports the mean accuracy with min and max. Tools are never run. These
+are **text-level** evals: speech recognition accuracy is measured in Phase 9.

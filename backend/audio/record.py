@@ -83,6 +83,20 @@ class Microphone:
         """The last ~0.5 s that was read. Used so a barge-in keeps your first words."""
         return list(self._preroll)
 
+    def keep_recent(self, seconds):
+        """Throw away unread audio EXCEPT the newest `seconds`. Used after DAS stops speaking:
+        what was captured while its voice was audible is dropped, but an answer that has
+        already started is kept. Returns (seconds kept, seconds dropped)."""
+        keep = int(np.ceil(max(0.0, seconds) / FRAME_SECONDS))
+        drop = max(0, self._frames.qsize() - keep)
+        for _ in range(drop):          # only the oldest frames: new ones keep their order
+            try:
+                self._frames.get_nowait()
+            except queue.Empty:
+                break
+        self._preroll.clear()
+        return (self._frames.qsize() * FRAME_SECONDS, drop * FRAME_SECONDS)
+
     def flush(self):
         """Forget audio nobody read, for example while DAS was thinking or speaking."""
         while True:
@@ -176,9 +190,12 @@ class EndOfSpeech:
 
     WINDOW_SECONDS = VAD_WINDOW / config.SAMPLE_RATE
 
-    def __init__(self, threshold=config.VAD_THRESHOLD, silence_seconds=config.SILENCE_SECONDS):
+    def __init__(self, threshold=config.VAD_THRESHOLD, silence_seconds=config.SILENCE_SECONDS,
+                 min_speech_seconds=MIN_SPEECH_SECONDS, max_gap_seconds=MAX_GAP_SECONDS):
         self.threshold = threshold
         self.silence_seconds = silence_seconds
+        self.min_speech_seconds = min_speech_seconds
+        self.max_gap_seconds = max_gap_seconds
         self.heard_speech = False
         self.speech_time = 0.0
         self.quiet_time = 0.0
@@ -188,35 +205,53 @@ class EndOfSpeech:
         if probability >= self.threshold:
             self.speech_time += self.WINDOW_SECONDS
             self.quiet_time = 0.0
-            if self.speech_time >= MIN_SPEECH_SECONDS:
+            if self.speech_time >= self.min_speech_seconds:
                 self.heard_speech = True
         elif probability < self.threshold - 0.15 or self.quiet_time > 0:
             # Quiet starts only on a clearly low score, so a score hovering just
             # under the threshold doesn't cut you off.
             self.quiet_time += self.WINDOW_SECONDS
-            if not self.heard_speech and self.quiet_time > MAX_GAP_SECONDS:
+            if not self.heard_speech and self.quiet_time > self.max_gap_seconds:
                 self.speech_time = 0.0
         return self.heard_speech and self.quiet_time >= self.silence_seconds
 
 
-def record_command(mic, vad, preroll=None):
+def record_command(mic, vad, preroll=None, max_seconds=None, should_stop=None,
+                   silence_seconds=None, min_speech_seconds=None, max_gap_seconds=None, stats=None):
     """Record until you stop talking.
 
     preroll: frames to start with (barge-in by voice passes the last 0.5 s, so your
     first words are not lost).
+    max_seconds: stop listening after this long (default: MAX_COMMAND_SECONDS).
+    should_stop: function checked on every frame; if it returns True, give up (None).
+    silence_seconds, min_speech_seconds, max_gap_seconds: end-of-speech rules for short
+    answers such as "yes" or "no" (see EndOfSpeech).
+    stats: a dict that is filled with what the VAD saw ("peak", "windows", "speech_windows"),
+    so a missed answer can be explained.
     Returns (int16 audio, seconds of quiet that ended it), or None if nobody spoke.
     """
     print("[DAS] Listening...")
     vad.reset()
-    end = EndOfSpeech()
+    end = EndOfSpeech(
+        silence_seconds=silence_seconds if silence_seconds is not None else config.SILENCE_SECONDS,
+        min_speech_seconds=MIN_SPEECH_SECONDS if min_speech_seconds is None else min_speech_seconds,
+        max_gap_seconds=MAX_GAP_SECONDS if max_gap_seconds is None else max_gap_seconds)
+    if stats is not None:
+        stats.update(peak=0.0, windows=0, speech_windows=0)
     chunks = []
-    max_frames = int(config.MAX_COMMAND_SECONDS / FRAME_SECONDS)
+    max_frames = int((max_seconds or config.MAX_COMMAND_SECONDS) / FRAME_SECONDS)
     finished = False
     pending = list(preroll or [])
     while not finished and len(chunks) < max_frames:
+        if should_stop is not None and should_stop():
+            return None
         frame = pending.pop(0) if pending else mic.read()
         chunks.append(frame)
         for probability in vad.probabilities(frame):
+            if stats is not None:
+                stats["peak"] = max(stats["peak"], probability)
+                stats["windows"] += 1
+                stats["speech_windows"] += probability >= end.threshold
             if end.add(probability):
                 finished = True
                 break

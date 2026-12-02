@@ -58,7 +58,7 @@ class FakeAgent:
     def add_assistant(self, text):
         self.history.append(("assistant", text))
 
-    def stream_sentences(self, cancel, on_token=None, on_first_answer_token=None):
+    def stream_sentences(self, cancel, on_token=None, on_first_answer_token=None, **kwargs):
         try:
             if self.fail:
                 raise self.fail

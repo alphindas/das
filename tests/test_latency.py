@@ -14,7 +14,7 @@ def test_stage_start_stop_and_counts(tmp_path):
     timer.count("tts_calls")
     timer.count("tts_calls")
     assert timer.values["stt"] >= 15
-    assert timer.counts == {"stt_calls": 1, "tts_calls": 2}
+    assert timer.counts == {"stt_calls": 1, "tts_calls": 2, "tool_calls": 0}
 
 
 def test_line_shows_every_stage_even_missing_ones(tmp_path):
@@ -44,3 +44,11 @@ def test_finish_survives_a_bad_log_path(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     TurnTimer(blocker / "latency.jsonl").finish()   # must not raise
+
+
+def test_add_sums_repeated_stages(tmp_path):
+    timer = TurnTimer(tmp_path / "l.jsonl")
+    timer.add("tools", 120.4)
+    timer.add("tools", 30)
+    timer.count("tool_calls")
+    assert timer.values["tools"] == 150 and "tool_calls 1" in timer.line()

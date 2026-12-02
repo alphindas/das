@@ -41,6 +41,25 @@ WS_AUTH_SECONDS = 3
 APPROVAL_TIMEOUT_SECONDS = 60            # no answer in this time means "no"
 LEVELS_PER_SECOND = 30
 
+# ---------- tools and safety ----------
+MAX_TOOL_CALLS = 4               # per spoken request; then DAS stops and says why
+TOOL_RESULT_CHARS = 6000         # text from the web / clipboard is cut to this
+ANSWER_SECONDS = 6               # how long DAS listens for a spoken yes/no
+
+
+def _folders_from_env():
+    """The folders open_path may use: your user folder and this project, plus any
+    folders listed in DAS_ALLOWED_FOLDERS (separated by ";"), for example D:/projects;D:/notes"""
+    folders = [Path.home(), PROJECT_DIR]
+    for entry in os.getenv("DAS_ALLOWED_FOLDERS", "").split(";"):
+        entry = entry.strip().strip('"')
+        if entry:
+            folders.append(Path(entry))
+    return folders
+
+
+ALLOWED_FOLDERS = _folders_from_env()
+
 # ---------- logs ----------
 LOG_DIR = PROJECT_DIR / "logs"
 LATENCY_LOG = LOG_DIR / "latency.jsonl"
@@ -48,6 +67,12 @@ LATENCY_LOG = LOG_DIR / "latency.jsonl"
 # ---------- models ----------
 LLM_MODEL = os.getenv("DAS_LLM_MODEL", "openai/gpt-oss-120b")
 TTS_SPEAKER = os.getenv("DAS_TTS_SPEAKER", "shubh")
+
+
+def get_key(name):
+    """An API key from .env, or None. Tools use this so a missing key is a tool error,
+    not a crash."""
+    return os.getenv(name) or None
 
 
 def require_key(name):

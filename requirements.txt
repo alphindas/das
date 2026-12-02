@@ -8,3 +8,6 @@ groq
 python-dotenv
 pytest
 websockets
+trafilatura
+pyperclip
+pillow

@@ -24,6 +24,21 @@ def resample(data, from_rate, to_rate):
     return np.interp(positions, np.arange(len(data)), data).astype(np.float32)
 
 
+def trim_trailing_silence(clips, keep_seconds=0.04, threshold=0.01):
+    """Sarvam adds about 150-180 ms of silence after every sentence. For a question that
+    waits for an answer, that silence is time the user may already be answering in, so cut
+    it (keeping a short natural tail). clips: list of (samples, rate). Returns a new list."""
+    if not clips:
+        return clips
+    data, rate = clips[-1]
+    data = np.asarray(data, dtype=np.float32)
+    loud = np.nonzero(np.abs(data if data.ndim == 1 else data.mean(axis=1)) > threshold)[0]
+    if len(loud):
+        end = min(len(data), int(loud[-1]) + 1 + int(keep_seconds * rate))
+        data = data[:end]
+    return clips[:-1] + [(data, rate)]
+
+
 class Player:
     def __init__(self):
         self._lock = threading.Lock()
@@ -37,6 +52,13 @@ class Player:
 
     def is_open(self):
         return self._stream is not None
+
+    def output_latency(self):
+        """Seconds between handing a block to the device and hearing it."""
+        try:
+            return float(self._stream.latency) if self._stream is not None else 0.05
+        except Exception:
+            return 0.05
 
     def start(self):
         """Open the speaker. It is opened only for a reply and closed before DAS listens

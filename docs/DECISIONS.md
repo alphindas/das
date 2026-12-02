@@ -166,7 +166,7 @@ the backend (this closes the "not enforced yet" status of that entry).
 - **Fix:** `DAS_WAKE_THRESHOLD=0.3` in `.env`. It now wakes reliably. Risk: more false
   wakes; watch for them. Alternative: keep 0.5 and train a model on his voice (below).
 - Kept anyway: the speaker is opened for each reply and closed before DAS sleeps. It
-  matches das.py, costs about 50 ms hidden behind the LLM's thinking, and means nothing is
+  matches das.py, costs about 0.25-0.4 s to open (measured) hidden behind the LLM's thinking, and means nothing is
   playing while DAS listens.
 - Kept: `DAS_WAKE_DEBUG=1` prints the peak wake score once per second when above 0.1, and
   `tests/test_wake.py` checks the backend gives exactly das.py's scores for the same audio.
@@ -177,3 +177,160 @@ the backend (this closes the "not enforced yet" status of that entry).
   the threshold can go back up without missed wakes. Or the custom "hey_das" model, once
   training works again.
 - Local fallbacks for STT and TTS (faster-whisper, Piper), before Phase 9.
+
+
+## Phase 4 - Tools + safety (2026-12-02)
+
+**What:** DAS can now do things. The LLM calls tools (streaming, in `backend/brain/agent.py`);
+tools are plain Python functions with a JSON schema and a risk level, listed in one place
+(`backend/tools/registry.py`). PC tools, web tools, spoken + on-screen approvals, the
+injection guard, the `tool` orb state, and tool-choice evals. Details: `docs/ARCHITECTURE.md`
+("Tools and safety").
+
+**The most important point: how DAS is protected from prompt injection**
+
+- **Regex detection is only an early warning.** `guard.find_injection` looks for known
+  phrases ("ignore previous instructions", fake SYSTEM lines, ...). Attackers can rephrase,
+  translate or hide text, so a miss proves nothing and it must never be relied on.
+- **The real protection** is structural and does not depend on recognising any wording:
+  1. text from the web, search results and the clipboard is wrapped as DATA and sets the
+     turn's **untrusted flag**;
+  2. once the flag is set, **every action tool needs approval** (spoken or button) in that
+     turn, and **external** tools (send, delete, buy, post) always need it, flag or not;
+  3. the approval question says exactly what will happen, and only a clear yes counts.
+  So even if a page fully convinces the model to "open the calculator" or "send my files",
+  the user hears the question first.
+- Known gaps, not fixed in this phase: (a) a read tool is never asked about, so a page could
+  make the model `read_page` an attacker's URL with conversation text in the address
+  (data leaves through the request; nothing sensitive is in the context yet, but mail and
+  memory later will be); (b) the model's spoken summary of a bad page becomes history, and
+  history is not marked untrusted; (c) a tool call that happens before the untrusted text
+  is read in the same round is not covered. Candidates for a later phase: ask before
+  `read_page` to a host that is not in the user's words or the search results once the
+  flag is set.
+
+**Decisions**
+
+- **MCP: later, not now.** DAS is one program and is the only user of its tools. Plain
+  functions are faster (no extra process or protocol), easier to test and to explain.
+  MCP pays off if the tools must be shared with other programs (Claude Code or Desktop) or
+  when reusing ready-made servers (GitHub, Gmail). Each tool module has the same shape
+  (name, schema, function), so wrapping one as an MCP server later is a small step.
+  Revisit in Phase 7 or 8.
+- **Web search: Tavily free tier** (1,000 searches a month, no card, made for AI agents).
+  Results come back to our code, so the guard can wrap them. Alternatives: DuckDuckGo via
+  an unofficial library (no key, but can break or be rate-limited and is a grey area);
+  Groq's built-in browser search (free for now, but Groq feeds results straight into the
+  model, so the guard never sees them); Brave (since Feb 2026 a $5 monthly credit that
+  needs a card and has no spending cap). Pages are read locally with `requests` +
+  `trafilatura`. Limit to remember: 1,000 searches a month; a missing or used-up key is a
+  tool error and DAS says it can't check live information.
+- **Three risk levels** (`read`, `local`, `external`) instead of "every action asks".
+  Why: "volume up" and "open Notepad" asking every time would be unusable by voice.
+  The untrusted flag is what keeps `local` actions safe. Alternative: strict two levels
+  (safest, many "yes" answers).
+- **The untrusted flag lasts for one turn and then resets.** Tool results are not kept in
+  history, only what DAS said. Known gap (b) above.
+- **Spoken approvals: DAS finishes speaking, says the question, closes the speaker, flushes
+  the mic, then listens.** Why: with speakers, DAS's own voice ("...yes please...") or what
+  was said while it talked could be heard as an answer. Barge-in is off during the question.
+  Unclear or silence: asked again **once**, then no. Words: yes/yeah/yep/okay/haan/sheri/
+  shari/ശരി/athe/അതെ and no/nope/cancel/stop/venda/വേണ്ട/illa/ഇല്ല (plus "not", "never",
+  "nah"). Answers longer than 4 words, or a mix of yes and no ("yes no", "not okay"), are
+  unclear. Questions are in English for now; Malayalam answers are understood.
+- **The 4-tool-call limit** ends with one more model round without tools, told to say that
+  it stopped and why, so the message comes in the user's language.
+- **`open_path`:** inside the user folder, `D:\das` and `DAS_ALLOWED_FOLDERS` (additive).
+  Real path after `..`/symlink/junction resolution. A long list of program and script
+  extensions is refused, including the requested ones plus `.url .pif .application .msp
+  .dll .sys .gadget` (added by me: Windows runs or installs those too). `.lnk` shortcuts are
+  refused outright (simpler and safer than following them). Opened with `os.startfile`, never
+  a shell string.
+- **`open_app`** is an allow-list of six apps (Notepad, Calculator, File Explorer, Chrome,
+  VS Code, Settings); the model picks a name, never a path. **`open_site`** is a fixed table
+  of five sites; the model picks a name, never an address.
+- **`read_page`** cannot reach our own network: the host name is resolved, every address
+  must be public, redirects are followed by hand and re-checked at every hop, and the real
+  connection peer is checked as well. Remaining gap: a DNS answer that changes between our
+  check and the connection (rebinding); the peer check after connecting covers the common
+  case when urllib3 exposes the socket.
+- **Search results are untrusted too** (titles, snippets, URLs): wrapped by the guard and
+  they set the flag.
+- **Volume** uses Windows media keys (no extra package): about 2% per step, 5 steps by
+  default. "Set to 40%" would need `pycaw`; left out. **Screenshot** is saved to
+  `Pictures\DAS` and the path is read back; the LLM cannot see images.
+- **Evals** (`evals/run_evals.py`): 24 commands (the 20 planned, 3 of them `open_site`, plus 4 chit-chat ones that
+  must use no tool; about half in Malayalam), run 3 times each, mean accuracy with min and max. Text-level only: tools are not run and speech
+  recognition is not involved (Malayalam STT accuracy is Phase 9). Result on 2026-12-02: **mean 100%
+  (min 100%, max 100%)** over 3 runs of 24 commands (`evals/results-2026-12-02.json`). Read this
+  with care: the commands are clear one-step requests, so a perfect score shows the tool
+  descriptions work, not that DAS handles ambiguous or multi-step requests. Phase 9
+  expands the set to 50+ with harder cases.
+
+**Choices made without asking (small, easy to change)**
+
+- The tool timeout is the timeout of each tool's own network call (15 s at most); there is
+  no separate watchdog thread.
+- A guard hit is shown by adding "(possible prompt injection)" to the `tool_call` name in the
+  side panel, instead of a new message type (the UI needed no change).
+- In the approval state the orb's mic and speech levels are both sent.
+- The DAS_DEV "test approval" phrase now runs a hidden fake external tool through the real
+  path, so it tests the spoken answers as well as the buttons.
+
+
+**Phase 4 test-run fixes (2026-12-02)**
+
+Four problems found while testing Phase 4 by voice.
+
+1. **Spoken answers were often "unclear" on the first try.**
+   - *Measured cause:* after DAS's last sound there were about 150-180 ms of silence inside
+     Sarvam's clip, then `close()` on the speaker took about 245 ms, then my own 250 ms
+     pause, and after that everything in the mic queue was thrown away. That is about
+     650 ms in which a quick "Yes." was deleted. On the second try you wait for
+     "Please say yes or no.", so you answer later and it worked. (This also explains
+     "test approval" failing twice: a long question invites an immediate answer.)
+   - *Also fixed:* the VAD rules for a command (0.2 s of speech needed, a 0.1 s dip resets
+     it) can miss a short "no" or a two-syllable "sheri". Answers now use 0.1 s, 0.3 s and stop
+     after 0.8 s of quiet.
+   - *Fix:* the question's trailing silence is cut; there is no pause and no flush-all any
+     more. Only audio captured **while DAS's voice was audible** (plus 0.1 s of echo) is
+     dropped (`Microphone.keep_recent`); an answer that started after that is kept. The
+     rule "ignore anything heard while DAS is still talking" still holds; the speaker is
+     still closed before listening.
+   - *Diagnostics:* every try prints one line: what STT heard (exact text), its language code,
+     what `parse_answer` returned and why, how much audio was dropped and kept, and the VAD
+     peak. If a try still fails, that line shows whether it was silence, a misspelling or a
+     misunderstanding.
+   - *Spellings:* the word lists now include Malayalam spellings of English words (യെസ്,
+     ഓക്കേ, ഒക്കെ, നോ, കാൻസൽ), more Malayalam forms (ശെരി, വേണ്ടാ, ഹാ) and Devanagari
+     (हाँ, हां, नहीं), because Sarvam picks the script from the language it detects. I could
+     not record real clips here, so these are likely spellings, not observed ones: add what the
+     log lines show. Not a cause I could prove from this PC: whether Sarvam mishears very short
+     clips; the log line will show it.
+   - Correction to an earlier note: opening the speaker takes 230-400 ms here, not 50 ms.
+     It still overlaps with the LLM's thinking at the start of a turn, but the second
+     approval prompt ("Please say yes or no.") now starts about a quarter of a second later.
+2. **A plain URL in the clipboard was flagged as "tool-name".** The gist URL's file name
+   contained a tool name (for example `read_page`), and `\b` treats "." and "/" as word
+   edges. Web addresses are now removed before the patterns run (only "send ... to
+   <address>" still sees them). Orders written next to a URL are still caught. The warning
+   text no longer tells the model to refuse: it may still use the text as information
+   (for example a URL you asked it to read), and the page it reads is wrapped and checked on its
+   own. The system prompt says the same.
+3. **Negative and inflated latency with approvals.**
+   - `llm_first_token` was measured to the first *word*, which in a "read the clipboard and
+     open Notepad" turn arrives only after the tool and your answer. It now stops at the
+     first thing the model sends in its **first request** (a word or the start of a tool
+     call).
+   - `total` subtracted the whole approval time. When the first sound was the question
+     itself, that made it negative. Now only the time the **user** spent answering (from
+     the end of DAS's question until the answer) is recorded, and only the part before the
+     first sound is subtracted. Result is never below zero.
+   - `tts_first_audio` is timed from the first speech request of the turn, including the
+     approval question (it went negative when the first request came after the question).
+4. **The warning names its source.** It says "the web page text below" or "the clipboard text
+   below" and to say it came from there. The console line and the side-panel entry name the source
+   too ("possible prompt injection in the web page"). The model had mixed them up.
+
+Tests: `tests/test_phase4_fixes.py` (real-looking STT spellings, the dropped-answer
+timeline, the gist URL, source names, and latency with approvals).

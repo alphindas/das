@@ -15,6 +15,7 @@ from backend.audio.wake import load_wake_model, wait_for_wake_word
 from backend.brain.agent import Agent
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
+from backend.tools.executor import Executor
 from backend.turn import Turn
 
 ERROR_SHOW_SECONDS = 2.0     # how long the orb stays in the error state
@@ -26,6 +27,7 @@ class Assistant:
     def __init__(self):
         self.ui = None                       # set by attach_ui()
         self.gate = ApprovalGate(self.send)
+        self.executor = Executor()
         self.state = "sleeping"
         self.mic = None
         self.player = None
@@ -44,8 +46,8 @@ class Assistant:
 
     def levels(self):
         """(mic, speech) loudness for the UI. Each is only non-zero in its own state."""
-        mic = self.mic.level if self.mic and self.state == "listening" else 0.0
-        speech = self.player.level if self.player and self.state == "speaking" else 0.0
+        mic = self.mic.level if self.mic and self.state in ("listening", "approval") else 0.0
+        speech = self.player.level if self.player and self.state in ("speaking", "approval") else 0.0
         return mic, speech
 
     def show_error(self, error):
@@ -123,16 +125,12 @@ class Assistant:
         self.send({"type": "caption", "who": "user", "text": text, "lang": lang, "final": True})
 
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
-                    self.send, timer, lang, speech_end_at)
-        if config.DEV and self.is_test_phrase(text):
-            approved = self.gate.request("Test approval. Nothing will be sent or changed. Approve?")
-            reply = "Approved. Nothing was sent." if approved else "Cancelled."
-        else:
-            reply = None
-        self.player.start()       # opening takes ~50 ms; it overlaps with the LLM thinking
+                    self.send, timer, lang, speech_end_at, gate=self.gate, executor=self.executor)
+        self.player.start()       # opening takes 0.25-0.4 s; it overlaps with the LLM thinking
         try:
-            if reply is not None:
-                result = turn.run(fixed_reply=reply)
+            if config.DEV and self.is_test_phrase(text):
+                # Runs the hidden test tool through the real approval path (spoken + buttons).
+                result = turn.run(script_tool="test_action")
             else:
                 result = turn.run(user_text=text)
         finally:

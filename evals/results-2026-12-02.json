@@ -1,0 +1,14 @@
+{
+  "model": "openai/gpt-oss-120b",
+  "commands": 24,
+  "runs": 3,
+  "accuracy_mean": 1.0,
+  "accuracy_min": 1.0,
+  "accuracy_max": 1.0,
+  "per_run": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "misses": []
+}

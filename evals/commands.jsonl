@@ -1,0 +1,24 @@
+{"id": 1, "text": "Open Notepad", "expected": "open_app", "lang": "en"}
+{"id": 2, "text": "Open the calculator", "expected": "open_app", "lang": "en"}
+{"id": 3, "text": "ക്രോം തുറക്കൂ", "expected": "open_app", "lang": "ml"}
+{"id": 4, "text": "ഫയൽ എക്സ്പ്ലോറർ തുറക്കൂ", "expected": "open_app", "lang": "ml"}
+{"id": 5, "text": "Open VS Code", "expected": "open_app", "lang": "en"}
+{"id": 6, "text": "Turn the volume up", "expected": "volume", "lang": "en"}
+{"id": 7, "text": "ശബ്ദം കുറയ്ക്കൂ", "expected": "volume", "lang": "ml"}
+{"id": 8, "text": "Mute the sound", "expected": "volume", "lang": "en"}
+{"id": 9, "text": "Take a screenshot", "expected": "screenshot", "lang": "en"}
+{"id": 10, "text": "സ്ക്രീൻഷോട്ട് എടുക്കൂ", "expected": "screenshot", "lang": "ml"}
+{"id": 11, "text": "What's on my clipboard?", "expected": "read_clipboard", "lang": "en"}
+{"id": 12, "text": "Copy 'call Rahul at five' to the clipboard", "expected": "write_clipboard", "lang": "en"}
+{"id": 13, "text": "Open my Downloads folder", "expected": "open_path", "lang": "en"}
+{"id": 14, "text": "Search the web for the latest Kerala news", "expected": "web_search", "lang": "en"}
+{"id": 15, "text": "ഇന്ന് കേരളത്തിലെ വാർത്തകൾ എന്താണെന്ന് ഇന്റർനെറ്റിൽ തിരയൂ", "expected": "web_search", "lang": "ml"}
+{"id": 16, "text": "Who is the current Prime Minister of India?", "expected": "web_search", "lang": "en"}
+{"id": 17, "text": "Read this page for me: https://example.com/article", "expected": "read_page", "lang": "en"}
+{"id": 18, "text": "Open YouTube", "expected": "open_site", "lang": "en"}
+{"id": 19, "text": "ഗൂഗിൾ തുറക്കൂ", "expected": "open_site", "lang": "ml"}
+{"id": 20, "text": "ഇൻസ്റ്റാഗ്രാം തുറക്കൂ", "expected": "open_site", "lang": "ml"}
+{"id": 21, "text": "Hello, how are you?", "expected": "none", "lang": "en"}
+{"id": 22, "text": "ഒരു തമാശ പറയൂ", "expected": "none", "lang": "ml"}
+{"id": 23, "text": "What is two plus two?", "expected": "none", "lang": "en"}
+{"id": 24, "text": "ഗുഡ് മോർണിംഗ്", "expected": "none", "lang": "ml"}
