@@ -6,3 +6,5 @@ numpy
 requests
 groq
 python-dotenv
+pytest
+websockets

@@ -29,7 +29,7 @@ A desktop app with a particle-orb UI shows what DAS is doing.
 ```
 das/
   backend/                 # Python
-    main.py                # starts everything, FastAPI + WebSocket for the UI
+    main.py                # starts everything, WebSocket server for the UI (websockets library)
     audio/
       wake.py              # openWakeWord, custom "hey_das.onnx"
       record.py            # mic capture + voice activity detection (silero-vad)

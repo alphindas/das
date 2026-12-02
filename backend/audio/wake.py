@@ -1,0 +1,61 @@
+"""Wake word detection with openWakeWord (runs on the CPU)."""
+
+import time
+
+from openwakeword.model import Model
+from openwakeword.utils import download_models
+
+from backend import config
+
+
+def load_wake_model():
+    if not config.WAKE_MODEL.endswith(".onnx"):
+        download_models([config.WAKE_MODEL])   # built-in model, e.g. "hey_jarvis"
+    return Model(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
+
+
+def is_wake_word(model, frame):
+    """Score one 80 ms frame. Returns (heard, milliseconds the scoring took)."""
+    began = time.perf_counter()
+    scores = model.predict(frame)
+    took_ms = (time.perf_counter() - began) * 1000
+    return max(scores.values()) >= config.WAKE_THRESHOLD, took_ms
+
+
+def wait_for_wake_word(model, mic):
+    """Block until the wake word is heard. Returns the scoring time of that last frame (ms)."""
+    print("\n[DAS] Sleeping... say the wake word.")
+    model.reset()   # forget the old audio, so the last wake word can't trigger again
+    mic.flush()     # skip what the mic heard while DAS was busy or speaking
+    debug = WakeDebug() if config.WAKE_DEBUG else None
+    while True:
+        frame = mic.read()
+        began = time.perf_counter()
+        scores = model.predict(frame)
+        took_ms = (time.perf_counter() - began) * 1000
+        score = max(scores.values())
+        if debug:
+            debug.add(score)
+        if score >= config.WAKE_THRESHOLD:
+            print("[DAS] Awake!")
+            return took_ms
+
+
+class WakeDebug:
+    """DAS_WAKE_DEBUG=1: once per second, print the highest wake score of that second
+    (only when it is above 0.1, so silence prints nothing)."""
+
+    FRAMES_PER_SECOND = round(config.SAMPLE_RATE / config.FRAME)   # 12.5 -> 12
+
+    def __init__(self):
+        self.peak = 0.0
+        self.frames = 0
+
+    def add(self, score):
+        self.peak = max(self.peak, score)
+        self.frames += 1
+        if self.frames >= self.FRAMES_PER_SECOND:
+            if self.peak > 0.1:
+                print(f"[DAS] wake peak {self.peak:.3f} (threshold {config.WAKE_THRESHOLD})")
+            self.peak = 0.0
+            self.frames = 0

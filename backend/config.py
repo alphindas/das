@@ -1,0 +1,58 @@
+"""All DAS settings in one place. Values come from .env in the project folder."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_DIR / ".env")
+
+# ---------- audio ----------
+SAMPLE_RATE = 16000          # openWakeWord and Sarvam both like 16 kHz
+FRAME = 1280                 # 80 ms chunks, what openWakeWord expects
+
+# ---------- wake word ----------
+WAKE_MODEL = os.getenv("DAS_WAKE_MODEL", "hey_jarvis")   # swap to your hey_das.onnx later
+WAKE_THRESHOLD = float(os.getenv("DAS_WAKE_THRESHOLD", "0.5"))
+WAKE_DEBUG = os.getenv("DAS_WAKE_DEBUG", "") == "1"   # print the peak wake score every second
+
+# ---------- recording ----------
+# silero-vad gives each 32 ms a score from 0 to 1. At or above this counts as speech.
+# Raise it if background noise counts as speech; lower it if quiet speech is missed.
+VAD_THRESHOLD = float(os.getenv("DAS_VAD_THRESHOLD", "0.5"))
+SILENCE_SECONDS = float(os.getenv("DAS_SILENCE_SECONDS", "1.2"))  # stop after this much quiet
+MAX_COMMAND_SECONDS = 12
+
+# ---------- barge-in (interrupting DAS while it talks) ----------
+# "wake":  say the wake word to interrupt. Safe with speakers, because DAS's own voice
+#          is unlikely to sound like the wake word.
+# "voice": simply start talking. Use headphones only: with speakers, DAS hears itself.
+BARGE_IN = os.getenv("DAS_BARGE_IN", "wake").strip().lower()
+if BARGE_IN not in ("wake", "voice"):
+    raise SystemExit('[DAS] DAS_BARGE_IN must be "wake" or "voice".')
+BARGE_IN_VOICE_SECONDS = 0.4   # "voice" mode: speech this long in a row counts as interrupting
+
+# ---------- UI connection ----------
+DEV = os.getenv("DAS_DEV", "") == "1"    # dev mode also lets the Vite dev server connect
+WS_HOST = "127.0.0.1"                    # never 0.0.0.0
+WS_PORT = 8765
+WS_AUTH_SECONDS = 3
+APPROVAL_TIMEOUT_SECONDS = 60            # no answer in this time means "no"
+LEVELS_PER_SECOND = 30
+
+# ---------- logs ----------
+LOG_DIR = PROJECT_DIR / "logs"
+LATENCY_LOG = LOG_DIR / "latency.jsonl"
+
+# ---------- models ----------
+LLM_MODEL = os.getenv("DAS_LLM_MODEL", "openai/gpt-oss-120b")
+TTS_SPEAKER = os.getenv("DAS_TTS_SPEAKER", "shubh")
+
+
+def require_key(name):
+    """Return an API key from .env, or stop with a clear message."""
+    value = os.getenv(name)
+    if not value:
+        raise SystemExit(f"[DAS] {name} is missing. Add it to .env (see .env.example).")
+    return value

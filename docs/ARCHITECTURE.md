@@ -8,9 +8,60 @@ Approve / Cancel. They talk over one WebSocket on this PC.
 backend (Python, Phase 2)  <--- ws://127.0.0.1:8765/ws --->  ui (Electron)
 ```
 
-**Status:** the UI is built. `backend/main.py` does not exist yet. Everything the
-backend must do below is a requirement for Phase 2 and is **not enforced yet**.
-Until then, use the UI's demo mode.
+**Status:** both sides are built. `python -m backend.main` starts the voice loop and
+the WebSocket server (`backend/ui_server.py`). Every security rule below is enforced
+by the backend and covered by `tests/test_ui_server.py`. Demo mode still works
+without a backend.
+
+## Backend overview
+
+| Part | File | Job |
+|---|---|---|
+| Start | `backend/main.py` | Starts the UI server, then the voice loop. Stops with a clear message if port 8765 is busy |
+| Voice loop | `backend/voice_loop.py` | sleep -> wake -> listen -> speech-to-text -> reply, and the UI states |
+| One reply | `backend/turn.py` | LLM and TTS threads, captions, barge-in, what goes into history |
+| LLM | `backend/brain/agent.py`, `sentences.py` | Streams from Groq, cuts the answer into sentences |
+| Prompt | `backend/brain/prompts.py` | System prompt with today's date, rebuilt every turn |
+| Audio | `backend/audio/` | Mic, silero-vad, wake word, Sarvam STT and TTS, the speaker queue |
+| UI server | `backend/ui_server.py` | The WebSocket server and its security checks |
+| Approvals | `backend/safety/approve.py` | The confirmation gate |
+| Timing | `backend/observability/latency.py` | One latency line per turn |
+
+### Threads
+
+- **Voice thread** (the main thread): reads the mic, listens for barge-in, updates
+  states and captions.
+- **LLM thread** and **TTS thread**, one per reply: the LLM thread streams the answer
+  and cuts it into sentences; the TTS thread sends each sentence to Sarvam while the
+  next one is still being written. Both stop when a `cancel` event is set.
+- **Audio callbacks** (sounddevice): the mic callback and the speaker callback.
+- **UI server thread**: its own asyncio loop. The other threads hand messages to it
+  with `call_soon_threadsafe`, so they never touch the sockets directly.
+
+### Barge-in
+
+`DAS_BARGE_IN=wake` (default): saying the wake word while DAS thinks or talks stops it.
+`DAS_BARGE_IN=voice`: starting to talk stops it (0.4 s of speech in a row); use
+headphones, or DAS hears itself. On barge-in the speaker queue is emptied (silence
+within one 20 ms block), both threads are stopped and joined, and DAS goes straight
+to listening. The conversation history keeps only the sentences that had started
+playing, plus "…".
+
+### Latency stages
+
+One line per turn is printed and appended to `logs/latency.jsonl`
+(`stt_calls` and `tts_calls` count Sarvam requests):
+
+| Stage | Measures |
+|---|---|
+| `wake` | Scoring time of the wake-word model for the audio that woke DAS. Not the time you took to say it |
+| `vad` | Quiet time after you stopped talking before DAS decided you had finished (about 1200 ms, set by `DAS_SILENCE_SECONDS`) |
+| `stt` | The Sarvam speech-to-text call |
+| `llm_first_token` | From sending the question to the first word of the **answer**. The model's private reasoning does not count |
+| `tts_first_audio` | From asking Sarvam for the first sentence to hearing it |
+| `total` | From the moment you stopped talking to the first sound of the reply. This is what you feel |
+
+A barge-in turn has no `wake` value, and `total` is empty if nothing was spoken.
 
 ## UI overview
 
@@ -41,7 +92,7 @@ The browser's cross-site (CORS) protection does **not** block WebSockets. Withou
 checks, a web page could read your captions, or send a fake `approve` and make DAS
 send an email.
 
-### What the backend must do (Phase 2)
+### What the backend does
 
 1. **Listen on `127.0.0.1` only**, never `0.0.0.0`. If port 8765 is already taken,
    stop with a clear error.
@@ -64,6 +115,10 @@ send an email.
    succeeds, send nothing and act on nothing.
 5. **After success**, send `{"type":"auth_ok"}`, then the current `state` and any
    approvals still waiting.
+
+Also: only the path `/ws` exists (anything else is 404), messages are limited to
+64 KB, and on Windows the port is bound with `SO_EXCLUSIVEADDRUSE`, so no other
+program can share it.
 
 Both checks are needed. The Origin check stops web pages, because a page cannot
 fake its Origin. Other programs can fake any Origin, so they are stopped by the
@@ -129,4 +184,18 @@ types and unknown states.
 |---|---|
 | `{"type":"auth","token":"..."}` | Must be first |
 | `{"type":"approve","id":"...","ok":true}` | The button the user pressed |
-| `{"type":"settings","values":{...}}` | **Not sent yet.** Reserved for wake sensitivity, voice, language and mic in Phase 2 |
+| `{"type":"settings","values":{...}}` | **Not sent by the UI yet.** The backend accepts and ignores it. Reserved for wake sensitivity, voice, language and mic |
+
+### Approvals and the dev test
+
+`ApprovalGate.request(text)` blocks the voice thread until the buttons are pressed
+or 60 seconds pass (then the answer is no). Pending approvals are sent again when
+the UI reconnects. Spoken "yes" is not built yet (Phase 4). With `DAS_DEV=1`, saying
+"test approval" shows Approve / Cancel for a fake action and DAS says the result.
+
+### Messages the backend sends today
+
+`state` (with `waking` shown for 0.3 s), `levels` (mic while listening, speech while
+speaking, about 30 per second), `tokens` (about 4 per second while the LLM streams,
+counting reasoning pieces too), `caption`, `latency`, `approval`, `approval_resolved`,
+`error`. `tool_call` and the `tool` state arrive with tools in Phase 4.

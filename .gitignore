@@ -6,3 +6,6 @@ node_modules/
 ui/dist/
 ui/out/
 *.wav
+!tests/data/*.wav
+backend/models/
+logs/
