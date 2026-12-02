@@ -10,21 +10,37 @@ IMPORTANT
   recognition. STT accuracy (especially Malayalam) is measured in Phase 9.
 - Each command is run several times (default 3), because the model is not deterministic.
   The report gives the mean accuracy and the lowest / highest of the runs.
+
+RATE LIMITS (Groq's free tier has a request / token quota)
+- On a rate-limit error the run waits (as long as Groq's retry-after header says, if it
+  sends one) and tries again. It also pauses a moment between calls.
+- A call that is still rate limited is "not measured". It is NEVER counted as a miss.
+- If more than 20% of the calls are not measured, the run is printed as INVALID RUN and
+  nothing is saved, because the number would not mean anything.
+- Results go to a new file with the time in its name. An existing file is never overwritten.
 """
 
 import argparse
 import json
+import sys
 import time
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
-from groq import Groq
+from groq import Groq, RateLimitError
 
 from backend import config
 from backend.brain.prompts import build_system_prompt
 from backend.tools.registry import groq_schemas
 
 EVALS_DIR = Path(__file__).resolve().parent
+
+NOT_MEASURED = "not_measured"      # the call hit the rate limit; it says nothing about the model
+PAUSE_SECONDS = 1.0                # between calls, to stay under the limit
+MAX_RATE_RETRIES = 4               # waits for one call before giving up on it
+MAX_WAIT_SECONDS = 90              # a longer wait (for example "try again in 3 hours") is not worth it
+INVALID_IF_MORE_THAN = 0.20        # share of not-measured calls that makes the whole run invalid
+GIVE_UP_AFTER_IN_A_ROW = 3         # this many not-measured calls in a row: the quota is gone, stop
 
 
 def load_commands(path=None):
@@ -36,9 +52,20 @@ def load_commands(path=None):
     return commands
 
 
-def first_tool_choice(client, text, schemas):
-    """The name of the first tool the model calls for this text, or "none"."""
-    for attempt in range(3):
+def retry_after_seconds(error):
+    """How long Groq says to wait, from the retry-after header, or None."""
+    try:
+        return max(0.0, float(error.response.headers.get("retry-after")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def first_tool_choice(client, text, schemas, sleep=time.sleep):
+    """The name of the first tool the model calls for this text, "none" if it just talks,
+    NOT_MEASURED if the rate limit did not let the call through, or "error:<Name>"."""
+    rate_waits = 0
+    other_failures = 0
+    while True:
         try:
             response = client.chat.completions.create(
                 model=config.LLM_MODEL,
@@ -49,56 +76,116 @@ def first_tool_choice(client, text, schemas):
             )
             calls = response.choices[0].message.tool_calls or []
             return calls[0].function.name if calls else "none"
-        except Exception as e:             # rate limit or a network blip: wait and retry
-            if attempt == 2:
+        except RateLimitError as e:
+            wait = retry_after_seconds(e)
+            if wait is None:
+                wait = min(5 * 2 ** rate_waits, MAX_WAIT_SECONDS)      # 5, 10, 20, 40 s
+            rate_waits += 1
+            if wait > MAX_WAIT_SECONDS or rate_waits > MAX_RATE_RETRIES:
+                return NOT_MEASURED
+            print(f"  rate limited: waiting {wait:.0f} s", flush=True)
+            sleep(wait + 0.5)
+        except Exception as e:             # a network blip: try again, then record the error
+            other_failures += 1
+            if other_failures >= 3:
                 return f"error:{type(e).__name__}"
-            time.sleep(2 * (attempt + 1))
+            sleep(2 * other_failures)
 
 
 def summarize(commands, results):
-    """results[run][command index] = chosen tool. Returns the numbers for the report."""
+    """results[run][command index] = chosen tool (or NOT_MEASURED). Accuracy counts only the
+    calls that were measured. Returns the numbers for the report."""
     runs = len(results)
-    per_run = [sum(results[r][i] == c["expected"] for i, c in enumerate(commands)) / len(commands)
-               for r in range(runs)]
+    per_run = []
+    for r in range(runs):
+        measured = [i for i in range(len(commands)) if results[r][i] != NOT_MEASURED]
+        right = sum(results[r][i] == commands[i]["expected"] for i in measured)
+        per_run.append(right / len(measured) if measured else None)
+    scored = [a for a in per_run if a is not None]
     misses = []
     for i, c in enumerate(commands):
         got = [results[r][i] for r in range(runs)]
-        wrong = [g for g in got if g != c["expected"]]
-        if wrong:
+        if any(g != c["expected"] and g != NOT_MEASURED for g in got):
             misses.append({"id": c["id"], "text": c["text"], "expected": c["expected"], "got": got})
+    calls = len(commands) * runs
+    not_measured = sum(g == NOT_MEASURED for run in results for g in run)
     return {
-        "commands": len(commands), "runs": runs,
-        "accuracy_mean": sum(per_run) / runs, "accuracy_min": min(per_run), "accuracy_max": max(per_run),
+        "commands": len(commands), "runs": runs, "calls": calls,
+        "not_measured": not_measured, "not_measured_share": not_measured / calls if calls else 0.0,
+        "accuracy_mean": sum(scored) / len(scored) if scored else None,
+        "accuracy_min": min(scored) if scored else None,
+        "accuracy_max": max(scored) if scored else None,
         "per_run": per_run, "misses": misses,
     }
 
 
+def is_invalid(report):
+    return report["not_measured_share"] > INVALID_IF_MORE_THAN
+
+
+def save_results(report, now=None):
+    """Write to results-YYYY-MM-DD-HHMMSS.json. Never replaces a file: if the name is taken,
+    a number is added."""
+    now = now or datetime.now()
+    stem = f"results-{now:%Y-%m-%d-%H%M%S}"
+    text = json.dumps({"model": config.LLM_MODEL, **report}, ensure_ascii=False, indent=2)
+    for number in range(1, 100):
+        path = EVALS_DIR / (f"{stem}.json" if number == 1 else f"{stem}-{number}.json")
+        try:
+            with open(path, "x", encoding="utf-8") as f:      # "x": fail if it exists
+                f.write(text)
+            return path
+        except FileExistsError:
+            continue
+    raise RuntimeError("Could not find a free results file name.")
+
+
+def collect(client, commands, runs, schemas, pause=PAUSE_SECONDS, sleep=time.sleep):
+    """Ask the model for every command, `runs` times. Stops early when the quota looks used up.
+    Returns results (a full grid; calls never made are NOT_MEASURED) and whether it stopped early."""
+    results = [[NOT_MEASURED] * len(commands) for _ in range(runs)]
+    in_a_row = 0
+    for run in range(runs):
+        print(f"run {run + 1}/{runs} ...", flush=True)
+        for i, c in enumerate(commands):
+            choice = first_tool_choice(client, c["text"], schemas, sleep=sleep)
+            results[run][i] = choice
+            in_a_row = in_a_row + 1 if choice == NOT_MEASURED else 0
+            if in_a_row >= GIVE_UP_AFTER_IN_A_ROW:
+                print("The rate limit does not clear. Stopping: the quota looks used up.")
+                return results, True
+            sleep(pause)
+    return results, False
+
+
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")      # Malayalam in the report (the Windows console is cp1252)
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()
 
     commands = load_commands()
     client = Groq(api_key=config.require_key("GROQ_API_KEY"))
-    schemas = groq_schemas()
-    results = []
-    for run in range(args.runs):
-        print(f"run {run + 1}/{args.runs} ...", flush=True)
-        results.append([first_tool_choice(client, c["text"], schemas) for c in commands])
-        time.sleep(0.5)
+    results, stopped_early = collect(client, commands, args.runs, groq_schemas())
 
     report = summarize(commands, results)
+    if stopped_early or is_invalid(report):
+        share = report["not_measured_share"]
+        print(f"\nINVALID RUN: {report['not_measured']} of {report['calls']} calls ({share:.0%}) were "
+              f"not measured because of the rate limit (more than {INVALID_IF_MORE_THAN:.0%} makes a "
+              "run meaningless). Results were NOT saved. Run it again after the quota resets.")
+        sys.exit(1)
+
     mean, low, high = report["accuracy_mean"], report["accuracy_min"], report["accuracy_max"]
     print(f"\ntool choice: mean {mean:.0%}  (min {low:.0%}, max {high:.0%})  "
           f"over {report['runs']} runs of {report['commands']} commands")
+    if report["not_measured"]:
+        print(f"{report['not_measured']} of {report['calls']} calls were rate limited and are "
+              "NOT MEASURED (not counted as misses).")
     for miss in report["misses"]:
         print(f"  MISS #{miss['id']} {miss['text']!r}: expected {miss['expected']}, got {miss['got']}")
     print("Text-level eval: tools were not run and speech recognition is not tested (that is Phase 9).")
-
-    out = EVALS_DIR / f"results-{date.today().isoformat()}.json"
-    out.write_text(json.dumps({"model": config.LLM_MODEL, **report}, ensure_ascii=False, indent=2),
-                   encoding="utf-8")
-    print(f"saved {out.name}")
+    print(f"saved {save_results(report).name}")
 
 
 if __name__ == "__main__":

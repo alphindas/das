@@ -35,15 +35,18 @@ def default_token_path():
 
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
-                 dev=None, token_path=None, host=None, port=None):
+                 dev=None, token_path=None, host=None, port=None, get_notice=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
         get_levels(): returns (mic, speech), each 0..1, about 30 times a second
+        get_notice(): optional; returns a sentence to show as a banner (or None). Asked every
+        time a UI connects, so a fresh login clears it.
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
         self._get_levels = get_levels
+        self._get_notice = get_notice
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -176,6 +179,9 @@ class UiServer:
             with self._state_lock:
                 state = self._last_state
             await ws.send(json.dumps(state, ensure_ascii=False))
+            notice = await asyncio.to_thread(self._get_notice) if self._get_notice else None
+            if isinstance(notice, str) and notice:
+                await ws.send(json.dumps({"type": "notice", "text": notice}, ensure_ascii=False))
             for approval in self._waiting_approvals():
                 await ws.send(json.dumps({"type": "approval", **approval}, ensure_ascii=False))
             async for raw in ws:

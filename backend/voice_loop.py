@@ -13,6 +13,7 @@ from backend.audio.record import MicError, Microphone, SileroVAD, record_command
 from backend.audio.stt import speech_to_text
 from backend.audio.wake import load_wake_model, wait_for_wake_word
 from backend.brain.agent import Agent
+from backend.errors import console_line, friendly_message
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
 from backend.tools.executor import Executor
@@ -51,9 +52,9 @@ class Assistant:
         return mic, speech
 
     def show_error(self, error):
-        print(f"[DAS] Error: {error}")
+        print(f"[DAS] Error: {console_line(error)}")       # full detail: console only
         self.send({"type": "state", "state": "error", "tool": None})   # first: other states clear the text
-        self.send({"type": "error", "message": f"{type(error).__name__}: {error}"[:200]})
+        self.send({"type": "error", "message": friendly_message(error)})
         self.state = "error"
         time.sleep(ERROR_SHOW_SECONDS)
 
@@ -121,7 +122,6 @@ class Assistant:
             self.send_latency(timer, stage)
         if not text:
             return False, None
-        print(f"[You ({lang})] {text}")
         self.send({"type": "caption", "who": "user", "text": text, "lang": lang, "final": True})
 
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
@@ -135,8 +135,16 @@ class Assistant:
                 result = turn.run(user_text=text)
         finally:
             self.player.close()   # closed again before we listen for the wake word
+            # Mail and calendar turns are private: no words of them reach the console.
+            if turn.ctx.private:
+                print(f"[You ({lang})] (hidden: mail/calendar turn)")
+            else:
+                print(f"[You ({lang})] {text}")
 
-        print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
+        if turn.ctx.private:
+            print("[DAS] (reply hidden: mail/calendar turn)")
+        else:
+            print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
         timer.finish()
         for stage in ("llm_first_token", "tts_first_audio", "total"):
             self.send_latency(timer, stage)

@@ -267,6 +267,25 @@ svg path {
   overflow-wrap: anywhere;
 }
 
+.approval-details {
+  max-height: 30vh;
+  overflow-y: auto;
+  margin: 8px 0;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+}
+
+.approval-warning {
+  color: #ff7a6b;
+  font-weight: 600;
+}
+
 .approval-buttons {
   display: flex;
   justify-content: center;
@@ -336,6 +355,18 @@ svg path {
 
 .caption-das p {
   font-size: 16px;
+}
+
+.notice-bar {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  text-align: center;
+  color: #ffc46b;
+  background: rgba(255, 170, 40, 0.1);
+  border-bottom: 1px solid rgba(255, 170, 40, 0.35);
+  user-select: text;
+  overflow-wrap: anywhere;
 }
 
 .caption-error {

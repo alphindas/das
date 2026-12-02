@@ -27,6 +27,7 @@ from backend.audio.stt import speech_to_text
 from backend.audio.tts import synthesize
 from backend.audio.wake import is_wake_word
 from backend.brain.sentences import SentenceSplitter
+from backend.errors import console_line, friendly_message
 from backend.audio.player import trim_trailing_silence
 from backend.safety.approve import parse_answer_explained
 from backend.tools.executor import ToolContext
@@ -206,13 +207,13 @@ class Turn:
             print(f"[DAS] The {thread.name} thread is slow to stop; continuing without it.")
 
     # ---------- approvals ----------
-    def ask_approval(self, question):
+    def ask_approval(self, question, details=None):
         """Called on the LLM thread by the executor. Blocks until the user answers (by voice
         or button), says no, or the time runs out. Only an explicit yes returns True."""
         if self.gate is None:
             return False
         request = ApprovalRequest(None, question)
-        request.id = self.gate.begin(question)           # shows the question and buttons
+        request.id = self.gate.begin(question, details)   # shows the question and buttons
         self._state_name = "approval"
         self._approval_requests.put(request)
         ok = self.gate.wait(request.id, cancel=self.cancel)
@@ -396,7 +397,8 @@ class Turn:
 
     def _report_error(self, error):
         self.send({"type": "state", "state": "error", "tool": None})   # first: other states clear the text
-        self.send({"type": "error", "message": f"{type(error).__name__}: {error}"[:200]})
+        print(f"[DAS] Error: {console_line(error, self.ctx.private)}")     # full detail: console only
+        self.send({"type": "error", "message": friendly_message(error)})
 
     def _on_token(self):
         self._token_count += 1

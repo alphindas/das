@@ -16,10 +16,11 @@ export const initialUiState = {
   orbState: 'sleeping',
   tool: null,
   errorMessage: '',
+  notice: '', // a banner from the backend (for example: your Google login ends soon)
   history: [], // { key, who, text, lang, final }
   toolCalls: [], // { key, name, ms }
   latency: {}, // stage name -> latest ms
-  approvals: [], // { id, text, status: pending | sending | approved | cancelled | expired }
+  approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
 
@@ -91,13 +92,17 @@ function applyMessage(ui, message) {
       // dropped may be sent again by the backend, and is then open again.
       const known = ui.approvals.find((a) => a.id === message.id)
       if (known && known.status !== 'expired') return ui
-      const approval = { id: message.id, text: message.text, status: 'pending' }
+      const details = typeof message.details === 'string' ? message.details.slice(0, 8000) : ''
+      const approval = { id: message.id, text: message.text, details, status: 'pending' }
       const others = ui.approvals.filter((a) => a.id !== message.id)
       return { ...ui, approvals: keepLast([...others, approval], MAX_APPROVALS) }
     }
 
     case 'approval_resolved':
       return setApprovalStatus(ui, message.id, message.ok === true ? 'approved' : 'cancelled')
+
+    case 'notice':
+      return { ...ui, notice: typeof message.text === 'string' ? message.text.slice(0, 300) : '' }
 
     case 'error':
       return { ...ui, errorMessage: String(message.message ?? 'Something went wrong.') }
@@ -129,6 +134,7 @@ export function uiReducer(ui, action) {
         orbState: 'sleeping',
         tool: null,
         errorMessage: '',
+        notice: '', // asked again by the backend when we reconnect
         approvals: ui.approvals.map((a) =>
           a.status === 'pending' || a.status === 'sending' ? { ...a, status: 'expired' } : a
         )

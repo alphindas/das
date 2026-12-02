@@ -10,6 +10,17 @@ export default function ApprovalBar({ waiting, onAnswer }) {
   return (
     <section className="approval-bar" key={approval.id}>
       <p className="approval-text">{approval.text}</p>
+      {approval.details && (
+        // The full email / event, as plain text (React escapes it). Lines that start
+        // with the warning sign are shown in red.
+        <div className="approval-details" tabIndex={0}>
+          {approval.details.split('\n').map((line, i) => (
+            <div key={i} className={line.startsWith('⚠') ? 'approval-warning' : undefined}>
+              {line || ' '}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="approval-buttons">
         <button
           type="button"

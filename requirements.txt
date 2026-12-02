@@ -11,3 +11,8 @@ websockets
 trafilatura
 pyperclip
 pillow
+google-api-python-client
+google-auth-oauthlib
+keyring
+tzlocal
+tzdata

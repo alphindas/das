@@ -28,6 +28,14 @@ class Tool:
     untrusted_output: bool = False  # True if the result is text from outside (wrap it with the guard)
     source: Callable = field(default=lambda args: "tool output")   # args -> where the text came from
     hidden: bool = False            # True: not shown to the LLM (the DAS_DEV test tool)
+    # Runs BEFORE the approval question. Gets the model's arguments, returns the final
+    # arguments (for example a contact name turned into the real address) or raises ToolError.
+    # The question, the approval card and the action all use these same final arguments,
+    # so what you approve is exactly what happens.
+    prepare: Callable = None
+    details: Callable = None        # args -> full text for the approval card (the spoken question stays short)
+    sends_out: bool = False         # True: the arguments leave the PC (web search, page address). Asks once private mail/calendar text is in the turn
+    private: bool = False           # True: personal data (mail, calendar). Its text never goes to the console
 
     def __post_init__(self):
         assert self.risk in RISKS, self.risk

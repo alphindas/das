@@ -160,7 +160,7 @@ TOOLS = [
         parameters={"type": "object", "properties": {
             "query": {"type": "string", "maxLength": 300}}, "required": ["query"]},
         describe=lambda a: f"Search the web for {a['query']}",
-        untrusted_output=True, source=lambda a: "web search results",
+        untrusted_output=True, source=lambda a: "web search results", sends_out=True,
     ),
     Tool(
         name="read_page", group="web", risk="read", icon="browser", func=read_page,
@@ -168,6 +168,6 @@ TOOLS = [
         parameters={"type": "object", "properties": {
             "url": {"type": "string", "maxLength": 500}}, "required": ["url"]},
         describe=lambda a: f"Read the page {a['url']}",
-        untrusted_output=True, source=lambda a: f"web page {a['url']}",
+        untrusted_output=True, source=lambda a: f"web page {a['url']}", sends_out=True,
     ),
 ]

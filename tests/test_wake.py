@@ -128,7 +128,7 @@ def test_speaker_is_closed_whenever_dass_waits_for_the_wake_word(monkeypatch):
 
     class FakeTurn:
         def __init__(self, *args, **kwargs):
-            pass
+            self.ctx = type("Ctx", (), {"private": False})()
 
         def run(self, user_text=None, fixed_reply=None):
             assert assistant.player.is_open()      # open while DAS speaks

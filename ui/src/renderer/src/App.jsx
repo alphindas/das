@@ -151,6 +151,7 @@ export default function App() {
         onToggle={togglePanel}
       />
 
+      {ui.notice && <p className="notice-bar">{ui.notice}</p>}
       <main className="stage">
         <div className="orb-area">
           <div className="halo" />

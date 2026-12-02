@@ -60,6 +60,28 @@ def _folders_from_env():
 
 ALLOWED_FOLDERS = _folders_from_env()
 
+# ---------- Google (Gmail + Calendar) ----------
+SECRETS_DIR = PROJECT_DIR / "secrets"                    # gitignored
+GOOGLE_CLIENT_FILE = SECRETS_DIR / "google_client.json"  # downloaded from Google Cloud
+CONTACTS_FILE = SECRETS_DIR / "contacts.json"            # {"priya": "priya@example.com"}
+
+
+def _timezone_name():
+    """DAS_TIMEZONE from .env, else the Windows timezone. Stops with a clear message if wrong."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    name = os.getenv("DAS_TIMEZONE", "").strip()
+    if not name:
+        import tzlocal
+        name = tzlocal.get_localzone_name() or "UTC"
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise SystemExit(f'[DAS] DAS_TIMEZONE "{name}" is not a timezone name (example: Asia/Kolkata).')
+    return name
+
+
+TIMEZONE = _timezone_name()
+
 # ---------- logs ----------
 LOG_DIR = PROJECT_DIR / "logs"
 LATENCY_LOG = LOG_DIR / "latency.jsonl"

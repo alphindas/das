@@ -179,7 +179,8 @@ types and unknown states.
 | `{"type":"latency","stage":"stt","ms":640}` | Time for one stage: `wake`, `stt`, `llm_first_token`, `tts_first_audio`, ... |
 | `{"type":"approval","id":"...","text":"Send this email to ...?"}` | Ask for a yes. The text should say exactly what will happen. Also send `state: approval` |
 | `{"type":"approval_resolved","id":"...","ok":false}` | The approval is settled; the UI removes the buttons |
-| `{"type":"error","message":"..."}` | Error text. Send `state: error` **first**, because changing to any other state clears the message |
+| `{"type":"error","message":"..."}` | Error text. Send `state: error` **first**, because changing to any other state clears the message. Always a **friendly sentence** from `backend/errors.py` ("I've hit today's usage limit, try again later."), never the raw API error; the full error goes to the console |
+| `{"type":"notice","text":"..."}` | A banner under the title bar (for example "Your Google login ends in about 1 day"). Sent to each UI when it connects, only if there is something to say |
 
 ### UI to backend
 
@@ -310,3 +311,30 @@ logged as `approval_wait` in `logs/latency.jsonl`.
 Malayalam, 4 that should use no tool) to the real model with the real prompt and tool
 list, 3 times, and reports the mean accuracy with min and max. Tools are never run. These
 are **text-level** evals: speech recognition accuracy is measured in Phase 9.
+
+## Email and calendar (Phase 5)
+
+```
+voice -> LLM -> list_emails / read_email / list_events   (read, untrusted, private)
+             -> send_email / create_event                (external: always asks)
+                  1. prepare(args)  works out the REAL recipient / times, or raises ToolError
+                  2. question (short, spoken) + details (full text, on the card) from those args
+                  3. approval gate
+                  4. func(**same args) -> Google API
+```
+
+- **Login:** `python -m backend.tools.google_auth` once. Client id: `secrets/google_client.json`.
+  Refresh token: Windows Credential Manager (`DAS` / `google`). Access tokens: memory only.
+  A missing, expired or revoked login is a ToolError that tells the user how to log in. The app
+  is in Google's "Testing" mode, so the login lasts 7 days and must be repeated weekly. The login
+  date is stored with the token; from day 6 DAS prints a warning at startup and sends a `notice`
+  to the UI (`google_auth.login_notice`).
+- **Approval message** has an optional `details` field (`{"type":"approval","id","text","details"}`).
+  The UI shows it as plain text in a scrollable box; lines starting with the warning sign are red.
+  The spoken question never reads the whole mail.
+- **Private turns:** a tool with `private=True` sets `ctx.private`. The voice loop then prints
+  "(reply hidden)" instead of the transcript. Latency rows never contain text.
+- **Web tools after mail:** tools with `sends_out=True` (`web_search`, `read_page`) ask once
+  `ctx.private` is set, so mail text cannot be leaked through a query or URL without a "yes".
+- Files: `backend/tools/mail_calendar.py`, `backend/tools/google_auth.py`,
+  `tests/test_mail_calendar.py` (fake Google, no network).

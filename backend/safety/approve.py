@@ -64,8 +64,9 @@ def parse_answer(text):
 
 # ---------- the gate ----------
 class _Pending:
-    def __init__(self, text):
+    def __init__(self, text, details=None):
         self.text = text
+        self.details = details
         self.done = threading.Event()
         self.ok = False
 
@@ -77,13 +78,18 @@ class ApprovalGate:
         self._lock = threading.Lock()
         self._pending = {}      # id -> _Pending
 
-    def begin(self, text):
-        """Show the question on screen and start waiting. Returns the approval id."""
+    def begin(self, text, details=None):
+        """Show the question on screen and start waiting. Returns the approval id.
+        details: optional full text for the approval card (for example the whole email);
+        the spoken question stays short."""
         approval_id = secrets.token_hex(8)
         with self._lock:
-            self._pending[approval_id] = _Pending(text)
+            self._pending[approval_id] = _Pending(text, details)
         self._send({"type": "state", "state": "approval"})
-        self._send({"type": "approval", "id": approval_id, "text": text})
+        message = {"type": "approval", "id": approval_id, "text": text}
+        if details:
+            message["details"] = details
+        self._send(message)
         return approval_id
 
     def is_open(self, approval_id):
@@ -126,4 +132,5 @@ class ApprovalGate:
     def waiting(self):
         """Approvals still waiting, to show again after the UI reconnects."""
         with self._lock:
-            return [{"id": i, "text": p.text} for i, p in self._pending.items()]
+            return [{"id": i, "text": p.text, **({"details": p.details} if p.details else {})}
+                    for i, p in self._pending.items()]

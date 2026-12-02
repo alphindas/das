@@ -1,0 +1,412 @@
+"""Gmail and Google Calendar tools.
+
+Reading (list_emails, read_email, list_events) is risk "read" and its text is untrusted:
+anyone can send you an email or a calendar invite, so the executor wraps it as DATA and
+raises the turn's "untrusted" flag.
+Sending an email and creating an event are risk "external": they ALWAYS ask first.
+
+PRIVACY
+- Nothing from your mail or calendar is ever printed or logged here. Errors name only the
+  kind of problem (and an HTTP status), never a subject, an address or a body.
+- The tools are marked private=True, so the voice loop also keeps the turn's spoken text
+  off the console.
+- The text the tools return is sent to Groq (the LLM) so it can summarise it. That is a
+  known trade-off, recorded in docs/DECISIONS.md.
+
+The approval always shows the exact address. When replying, the address is taken from the
+original mail (Reply-To if it has one, as a mail program does), never from the model, and a
+warning is shown if Reply-To differs from From.
+"""
+
+import base64
+import html
+import json
+import re
+from datetime import date, datetime, time, timedelta
+from email.message import EmailMessage
+from email.utils import getaddresses, parseaddr
+from zoneinfo import ZoneInfo
+
+from googleapiclient.errors import HttpError
+
+from backend import config
+from backend.tools import google_auth
+from backend.tools.base import Tool, ToolError
+
+MAX_BODY_CHARS = 4000            # the longest email DAS will send (it is also shown in full)
+MAX_SUBJECT_CHARS = 200
+MAX_LIST = 10
+_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+_ADDRESS = re.compile(r"^[^\s@<>,;\"']+@[^\s@<>,;\"']+\.[^\s@<>,;\"']+$")
+_NEWLINE = re.compile(r"[\r\n]")
+HEADERS = ["From", "Reply-To", "Subject", "Date", "Message-ID", "References"]
+
+
+# ---------- Google calls (the only place that talks to Google) ----------
+def _gmail():
+    return google_auth.gmail_service()
+
+
+def _calendar():
+    return google_auth.calendar_service()
+
+
+def _call(request):
+    """Run one Google request. Any failure becomes a short ToolError with no private text."""
+    try:
+        return request.execute()
+    except HttpError as e:
+        status = getattr(e.resp, "status", 0)
+        if status in (401, 403):
+            raise ToolError(f"Google refused access (HTTP {status}). The login may need to be "
+                            f"redone: {google_auth.LOGIN_HINT}") from None
+        if status == 404:
+            raise ToolError("Google could not find that item.") from None
+        if status == 429:
+            raise ToolError("Google says too many requests. Try again in a minute.") from None
+        raise ToolError(f"Google returned an error (HTTP {status}).") from None
+    except OSError:
+        raise ToolError("Could not reach Google.") from None
+
+
+def _local_zone():
+    return ZoneInfo(config.TIMEZONE)
+
+
+# ---------- reading mail ----------
+def _header(headers, name):
+    for h in headers:
+        if h.get("name", "").lower() == name.lower():
+            return h.get("value", "")
+    return ""
+
+
+def _one_line(text, limit):
+    return " ".join(html.unescape(text).split())[:limit]
+
+
+def list_emails(query="", max_results=5):
+    gmail = _gmail()
+    found = _call(gmail.users().messages().list(userId="me", q=query, maxResults=max_results))
+    ids = [m["id"] for m in found.get("messages", [])]
+    if not ids:
+        return "(no emails found)"
+    lines = []
+    for number, message_id in enumerate(ids, start=1):
+        m = _call(gmail.users().messages().get(userId="me", id=message_id, format="metadata",
+                                               metadataHeaders=["From", "Subject", "Date"]))
+        headers = m.get("payload", {}).get("headers", [])
+        lines.append(f"{number}. id={message_id} | From: {_one_line(_header(headers, 'From'), 120)} | "
+                     f"Date: {_one_line(_header(headers, 'Date'), 40)} | "
+                     f"Subject: {_one_line(_header(headers, 'Subject'), 150)}\n"
+                     f"   {_one_line(m.get('snippet', ''), 200)}")
+    return "\n".join(lines)
+
+
+def _decode(data):
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
+
+
+def extract_body(payload):
+    """Plain text of a Gmail message payload, and the names of its attachments.
+    Prefers text/plain; falls back to the HTML turned into text."""
+    plain, html_parts, attachments = [], [], []
+
+    def walk(part):
+        name = part.get("filename")
+        if name:
+            attachments.append(name)
+            return
+        mime = part.get("mimeType", "")
+        data = part.get("body", {}).get("data")
+        if data and mime == "text/plain":
+            plain.append(_decode(data))
+        elif data and mime == "text/html":
+            html_parts.append(_decode(data))
+        for child in part.get("parts", []) or []:
+            walk(child)
+
+    walk(payload)
+    if plain:
+        text = "\n".join(plain)
+    elif html_parts:
+        from backend.tools.web import page_to_text
+        text = page_to_text("\n".join(html_parts))
+    else:
+        text = ""
+    return text.strip(), attachments
+
+
+def read_email(email_id):
+    if not _ID.match(email_id):
+        raise ToolError("That is not a valid email id. Use an id from list_emails.")
+    m = _call(_gmail().users().messages().get(userId="me", id=email_id, format="full"))
+    payload = m.get("payload", {})
+    headers = payload.get("headers", [])
+    body, attachments = extract_body(payload)
+    lines = [f"From: {_header(headers, 'From')}"]
+    if _header(headers, "Reply-To"):
+        lines.append(f"Reply-To: {_header(headers, 'Reply-To')}")
+    lines += [f"To: {_header(headers, 'To')}", f"Date: {_header(headers, 'Date')}",
+              f"Subject: {_header(headers, 'Subject')}"]
+    if attachments:
+        lines.append(f"Attachments (not opened): {', '.join(attachments[:5])}")
+    lines += ["", body or "(no readable text)"]
+    return "\n".join(lines)
+
+
+# ---------- sending mail ----------
+def load_contacts():
+    """secrets/contacts.json: {"priya": "priya@example.com"}. Missing file = no contacts."""
+    try:
+        data = json.loads(config.CONTACTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k).casefold().strip(): v.strip() for k, v in data.items()
+            if isinstance(v, str) and _ADDRESS.match(v.strip())}
+
+
+def resolve_recipient(to):
+    """An address, or a contact name from secrets/contacts.json, as a plain checked address."""
+    to = to.strip()
+    if _NEWLINE.search(to):
+        raise ToolError("That recipient is not valid.")
+    if "@" not in to:
+        address = load_contacts().get(to.casefold())
+        if address is None:
+            raise ToolError("There is no contact with that name. Ask the user for the email address "
+                            "(or they can add the name to secrets/contacts.json).")
+        return address
+    address = parseaddr(to)[1]
+    if not _ADDRESS.match(address):
+        raise ToolError("That is not a valid email address.")
+    return address
+
+
+def _single_address(header_value):
+    """The first plain address in a From / Reply-To header, and how many there were."""
+    found = [a for _, a in getaddresses([header_value]) if a]
+    return (found[0] if found else ""), len(found)
+
+
+def prepare_send(args):
+    """Checks everything and works out the real recipient BEFORE the approval question."""
+    body = args["body"].strip()
+    if not body:
+        raise ToolError("The email body is empty.")
+    if len(body) > MAX_BODY_CHARS:
+        raise ToolError(f"The email is too long (the limit is {MAX_BODY_CHARS} characters).")
+    final = {"body": body, "subject": args.get("subject", "").strip(),
+             "reply_to_id": args.get("reply_to_id", "").strip(),
+             "thread_id": "", "in_reply_to": "", "references": "", "from_address": "", "warning": ""}
+
+    if final["reply_to_id"]:
+        # Replying: the recipient comes from the ORIGINAL mail, not from the model.
+        if not _ID.match(final["reply_to_id"]):
+            raise ToolError("That is not a valid email id. Use an id from list_emails.")
+        original = _call(_gmail().users().messages().get(
+            userId="me", id=final["reply_to_id"], format="metadata", metadataHeaders=HEADERS))
+        headers = original.get("payload", {}).get("headers", [])
+        from_address, _ = _single_address(_header(headers, "From"))
+        reply_header = _header(headers, "Reply-To")
+        reply_address, reply_count = _single_address(reply_header)
+        address = reply_address or from_address
+        if not _ADDRESS.match(address):
+            raise ToolError("The original email has no address to reply to.")
+        final["from_address"] = from_address
+        if reply_address and reply_address.casefold() != from_address.casefold():
+            final["warning"] = (f"The email came from {from_address}, but its Reply-To header says "
+                                f"{reply_address}. The reply will go to {reply_address}.")
+        if reply_count > 1:
+            final["warning"] = (final["warning"] + " (Reply-To lists more than one address; "
+                                "only the first is used.)").strip()
+        final["to"] = address
+        original_subject = _header(headers, "Subject")
+        if not final["subject"]:
+            final["subject"] = original_subject if original_subject.casefold().startswith("re:") \
+                else f"Re: {original_subject}"
+        message_id = _header(headers, "Message-ID")
+        final["thread_id"] = original.get("threadId", "")
+        final["in_reply_to"] = message_id
+        final["references"] = (_header(headers, "References") + " " + message_id).strip()
+    else:
+        if not args.get("to"):
+            raise ToolError("Who should the email go to? An address or a contact name is needed.")
+        final["to"] = resolve_recipient(args["to"])
+
+    if not final["subject"]:
+        raise ToolError("The email needs a subject.")
+    if _NEWLINE.search(final["subject"]) or len(final["subject"]) > MAX_SUBJECT_CHARS:
+        raise ToolError("That subject is not valid.")
+    return final
+
+
+def build_message(to, subject, body, in_reply_to="", references="", **_unused):
+    message = EmailMessage()
+    message["To"] = to
+    message["Subject"] = subject
+    if in_reply_to:
+        message["In-Reply-To"] = _NEWLINE.sub(" ", in_reply_to)
+        message["References"] = _NEWLINE.sub(" ", references)
+    message.set_content(body)          # UTF-8, so Malayalam works
+    return message
+
+
+def send_email(to, subject, body, thread_id="", **headers):
+    message = build_message(to, subject, body, **headers)
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+    request_body = {"raw": raw}
+    if thread_id:
+        request_body["threadId"] = thread_id
+    _call(_gmail().users().messages().send(userId="me", body=request_body))
+    return "The email was sent."
+
+
+def describe_send(a):
+    words = len(a["body"].split())
+    kind = "a reply" if a["reply_to_id"] else "an email"
+    text = f"send {kind} to {a['to']}, subject {a['subject']!r}, {words} words"
+    if a["warning"]:
+        text += (f". Careful: the sender's own address is {a['from_address']}, "
+                 f"but their Reply-To address is {a['to']}")
+    return text
+
+
+def details_send(a):
+    lines = []
+    if a["warning"]:
+        lines.append("⚠ " + a["warning"])
+        lines.append("")
+    lines += [f"To: {a['to']}", f"Subject: {a['subject']}", "", a["body"]]
+    return "\n".join(lines)
+
+
+# ---------- calendar ----------
+def _parse_local(text, zone):
+    """'2026-12-03T15:00' (or with a UTC offset) -> a datetime with the right timezone."""
+    try:
+        moment = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise ToolError("The time must look like 2026-12-03T15:00 (local time).") from None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=zone)
+    return moment.astimezone(zone)
+
+
+def prepare_event(args):
+    zone = _local_zone()
+    title = args["title"].strip()
+    if not title or _NEWLINE.search(title):
+        raise ToolError("The event needs a one-line title.")
+    start = _parse_local(args["start"], zone)
+    end = _parse_local(args["end"], zone) if args.get("end") else start + timedelta(hours=1)
+    if end <= start:
+        raise ToolError("The event must end after it starts.")
+    return {"title": title, "start": start.isoformat(), "end": end.isoformat()}
+
+
+def _nice_time(iso):
+    return datetime.fromisoformat(iso).strftime("%a %d %b %H:%M")
+
+
+def create_event(title, start, end):
+    zone = config.TIMEZONE
+    body = {"summary": title,
+            "start": {"dateTime": start, "timeZone": zone},
+            "end": {"dateTime": end, "timeZone": zone}}      # no attendees: nobody is emailed (D7)
+    _call(_calendar().events().insert(calendarId="primary", body=body))
+    return "The event was created."
+
+
+def describe_event(a):
+    return f"create the event {a['title']!r} on {_nice_time(a['start'])} until {_nice_time(a['end'])[-5:]}"
+
+
+def details_event(a):
+    return f"Title: {a['title']}\nStarts: {_nice_time(a['start'])}\nEnds: {_nice_time(a['end'])}\nCalendar: primary"
+
+
+def list_events(start_date="", days=1):
+    zone = _local_zone()
+    try:
+        first = date.fromisoformat(start_date) if start_date else datetime.now(zone).date()
+    except ValueError:
+        raise ToolError("The date must look like 2026-12-03.") from None
+    begin = datetime.combine(first, time.min, tzinfo=zone)
+    finish = begin + timedelta(days=days)
+    result = _call(_calendar().events().list(
+        calendarId="primary", timeMin=begin.isoformat(), timeMax=finish.isoformat(),
+        singleEvents=True, orderBy="startTime", maxResults=25))
+    lines = []
+    for event in result.get("items", []):
+        start = event.get("start", {})
+        end = event.get("end", {})
+        if "dateTime" in start:
+            when = (f"{datetime.fromisoformat(start['dateTime']).astimezone(zone):%a %d %b %H:%M}"
+                    f"-{datetime.fromisoformat(end['dateTime']).astimezone(zone):%H:%M}")
+        else:
+            when = f"{start.get('date', '?')} (all day)"
+        where = f" @ {_one_line(event['location'], 80)}" if event.get("location") else ""
+        lines.append(f"{when}: {_one_line(event.get('summary', '(no title)'), 120)}{where}")
+    return "\n".join(lines) or "(no events)"
+
+
+# ---------- the tool list ----------
+TOOLS = [
+    Tool(
+        name="list_emails", group="mail", risk="read", icon="mail", func=list_emails, private=True,
+        description=("Search the user's Gmail. Gives id, sender, date, subject and a snippet for each "
+                     "match. Gmail search words work: is:unread, newer_than:1d, from:name, "
+                     "subject:word. Empty query = latest mail."),
+        parameters={"type": "object", "properties": {
+            "query": {"type": "string", "maxLength": 200},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}},
+        describe=lambda a: "Search the user's email",
+        untrusted_output=True, source=lambda a: "email",
+    ),
+    Tool(
+        name="read_email", group="mail", risk="read", icon="mail", func=read_email, private=True,
+        description="Read one email in full. The id comes from list_emails.",
+        parameters={"type": "object", "properties": {
+            "email_id": {"type": "string", "maxLength": 64}}, "required": ["email_id"]},
+        describe=lambda a: "Read an email",
+        untrusted_output=True, source=lambda a: "email",
+    ),
+    Tool(
+        name="send_email", group="mail", risk="external", icon="mail", func=send_email, private=True,
+        description=("Send an email from the user's Gmail. The user must approve it. To reply to a "
+                     "mail, give reply_to_id (from list_emails) and leave 'to' out: the address comes "
+                     "from the original mail. For a new mail give 'to' (an address, or a contact name "
+                     "the user has saved) and a subject. Write the body yourself, in the user's voice."),
+        parameters={"type": "object", "properties": {
+            "to": {"type": "string", "maxLength": 200},
+            "subject": {"type": "string", "maxLength": MAX_SUBJECT_CHARS},
+            "body": {"type": "string", "maxLength": MAX_BODY_CHARS},
+            "reply_to_id": {"type": "string", "maxLength": 64}}, "required": ["body"]},
+        prepare=prepare_send, describe=describe_send, details=details_send,
+    ),
+    Tool(
+        name="list_events", group="calendar", risk="read", icon="calendar", func=list_events, private=True,
+        description=("List events on the user's main Google Calendar. start_date is YYYY-MM-DD "
+                     "(empty = today); days is how many days to show."),
+        parameters={"type": "object", "properties": {
+            "start_date": {"type": "string", "maxLength": 10},
+            "days": {"type": "integer", "minimum": 1, "maximum": 14}}},
+        describe=lambda a: "Look at the user's calendar",
+        untrusted_output=True, source=lambda a: "calendar",
+    ),
+    Tool(
+        name="create_event", group="calendar", risk="external", icon="calendar", func=create_event,
+        private=True,
+        description=("Create an event on the user's main Google Calendar (no guests are invited). The "
+                     "user must approve it. start and end are local time like 2026-12-03T15:00; "
+                     "end is optional (default one hour)."),
+        parameters={"type": "object", "properties": {
+            "title": {"type": "string", "maxLength": 200},
+            "start": {"type": "string", "maxLength": 40},
+            "end": {"type": "string", "maxLength": 40}}, "required": ["title", "start"]},
+        prepare=prepare_event, describe=describe_event, details=details_event,
+    ),
+]

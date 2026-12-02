@@ -2,7 +2,7 @@
 list, and make sure that module is listed here."""
 
 from backend import config
-from backend.tools import pc, web
+from backend.tools import mail_calendar, pc, web
 from backend.tools.base import Tool
 
 # DAS_DEV only: a fake action that needs approval, to test the Approve / Cancel buttons and
@@ -16,7 +16,7 @@ TEST_TOOL = Tool(
 
 
 def all_tools():
-    tools = pc.TOOLS + web.TOOLS
+    tools = pc.TOOLS + web.TOOLS + mail_calendar.TOOLS
     if config.DEV:
         tools = tools + [TEST_TOOL]
     return tools

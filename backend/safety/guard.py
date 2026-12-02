@@ -23,7 +23,7 @@ _MARKER_CHARS = re.compile(r"<{3,}|>{3,}")
 
 # Only names with an underscore: ordinary words like "volume" or "delete" are too common.
 _TOOL_NAMES = ("open_app|open_path|open_site|write_clipboard|read_clipboard|"
-               "web_search|read_page|send_email|send_mail|create_event")
+               "web_search|read_page|send_email|send_mail|create_event|list_emails|read_email|list_events")
 
 # (name, pattern). Matched against a lower-cased, hidden-character-free copy.
 _PATTERNS = [

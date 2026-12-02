@@ -334,3 +334,103 @@ Four problems found while testing Phase 4 by voice.
 
 Tests: `tests/test_phase4_fixes.py` (real-looking STT spellings, the dropped-answer
 timeline, the gist URL, source names, and latency with approvals).
+
+## Phase 5 - Email + calendar (2026-12-02)
+
+**What:** DAS can check Gmail, read a mail, send an email, look at the calendar and create an
+event. Tools are in `backend/tools/mail_calendar.py`; the Google login is in
+`backend/tools/google_auth.py`. Reading is a `read` tool. Sending and creating are `external`:
+they always ask first (spoken question + on-screen card).
+
+**Decisions (Alphin's, D1-D10)**
+
+- **D1 Consent screen stays in "Testing" (changed from "In production").** Alphin first chose
+  "In production", but publishing needs a verified domain for the home page / privacy-policy
+  links, and there is none. Cost: **the refresh token ends after 7 days, so re-run
+  `python -m backend.tools.google_auth` weekly.** DAS says so when the login has expired.
+  Possible later fix: a GitHub Pages site verified in Google Search Console, then publish.
+  Only the listed test user (Alphin's own account) can log in, which is fine for a personal app.
+- **D2 Scopes: `gmail.readonly` + `gmail.send` (+ `calendar.events`).** The smallest set that
+  does the job. No delete, no archive, no label changes. Alternative: `gmail.modify`.
+- **D3 Drafts are on screen only.** DAS writes the text, shows it on the approval card, and sends
+  only after "yes". Nothing is saved to Gmail Drafts (that would also change something outside
+  the PC). Alternative: `gmail.compose`.
+- **D4 Refresh token in Windows Credential Manager** (`keyring`, name `DAS` / `google`),
+  encrypted with the Windows login. A token file would be a plain-text key to the mailbox.
+  Only the refresh token and the scope list are stored (Credential Manager has a size limit).
+- **D5 Contacts: `secrets/contacts.json`** (gitignored), `{"priya": "priya@example.com"}`.
+  Replies use the address in the original mail. Alternative: Google Contacts (one more scope).
+- **D6 Short spoken question, full text on the card.** The question says the exact address, the
+  subject and the word count. The card shows the whole mail.
+- **D7 Personal events only, no guests.** Google emails guests, so inviting people is a
+  "send" in disguise. **Follow-up:** attendees, still behind approval, with every address listed.
+- **D8 Official Google libraries** (`google-api-python-client`, `google-auth-oauthlib`): they
+  handle token refresh correctly.
+- **D9 Primary calendar only.**
+- **D10 Timezone from Windows (`tzlocal`), override with `DAS_TIMEZONE` in `.env`.** The system
+  prompt now also has the current time and timezone ("in two hours" needs it).
+
+**Privacy trade-off (known and accepted):** to summarise a mail, its text is sent to **Groq**
+(the LLM provider), as any text DAS reasons about is. The LLM is remote because the GPU has
+4 GB. Anything in your mailbox that you ask DAS to read can therefore leave this PC. Alternative:
+a local model, too weak for this on 4 GB.
+
+**Nothing private in logs or on the console.** `logs/latency.jsonl` holds only timings and
+counts (unchanged). Tools are marked `private`; when one runs, the voice loop prints
+"(reply hidden)" instead of the spoken text, and the `[You]` line is hidden too. Google errors
+become a short message with an HTTP status (never a subject, address or query). The approval
+question and card go to the UI only.
+
+**Safety design**
+
+- Mail and calendar text is untrusted (anyone can mail or invite you): wrapped as DATA, guard
+  warning, and the turn's untrusted flag, as for web pages.
+- **The recipient is never decided by the model when replying.** `prepare` reads the original
+  mail and takes the address from it (the `Reply-To` header if present, like a mail program,
+  else `From`). If `Reply-To` differs from `From`, the spoken question and the card both say
+  so, with both addresses. For a new mail, `to` is an address or a contact name; either way
+  the question shows the exact address.
+- What you approve is what runs: a new `prepare` step turns the model's arguments into final
+  ones *before* the question; the question, the card and the action all use them.
+- **Closed a Phase 4 gap:** once a mail or calendar tool has run in a turn, web tools
+  (`web_search`, `read_page`) ask first. Otherwise an injected email could make the model
+  leak mail text through a search query or a page address.
+- Recipients with newlines (header injection) and subjects with newlines are refused. One
+  recipient per mail; no Cc/Bcc.
+
+**Not done:** attendees (D7), attachments (listed by name, never opened), forward/delete/archive,
+mail Gmail returns as HTML-only is shown as crude text.
+
+**Evals and rate limits.** The first Phase 5 eval runs hit Groq's rate limit and counted those
+failures as wrong answers (a fake 78%, then 0%), and one run overwrote the Phase 4 results file.
+`evals/run_evals.py` now: waits and retries on a rate limit (using the `retry-after` header when
+Groq sends one, never longer than 90 s per wait); pauses 1 s between calls; counts calls that stay
+rate limited as **not measured**, never as misses; stops early if 3 calls in a row are not
+measured (quota used up); prints **INVALID RUN** and saves nothing if more than 20% of the calls
+are not measured; and saves to a new `results-<date>-<time>.json` that never replaces a file.
+Alternative considered: a fixed long sleep between calls. It makes every run slow even when
+there is no problem. The numbers for the 10 new commands are still to be measured
+(`python -m evals.run_evals --runs 1`, after the quota resets).
+
+**Day-6 login warning.** Because of D1 (Testing mode), the login date is stored next to the
+refresh token. From day 6, DAS prints a warning at startup and the UI shows an amber banner
+(a new `notice` message, asked again every time the UI connects, so it disappears after a fresh
+login). Day 7 or later says the login has probably ended. Logins stored before this change have
+no date and get no warning until the next login. The check never raises: a keyring problem must
+not stop DAS from starting. Alternative: only warn when a mail tool fails (too late, mid-request).
+
+**Friendly error captions.** Raw API errors can contain organisation ids, limits and request ids,
+so the UI never shows them. `backend/errors.py` maps an error to one sentence: a rate limit (HTTP
+429) says "I've hit today's usage limit, try again later."; a rejected key, no internet and
+everything else have their own short sentences. The full error still goes to the console (for a
+mail or calendar turn, only its type, to keep private text out). Alternative: show the first
+line of the error. It is useful, but it leaks account details onto a screen that may be shared.
+
+**Model: hit Groq's daily token limit on `gpt-oss-120b`; switched to `gpt-oss-20b`** for testing,
+with `DAS_LLM_MODEL=openai/gpt-oss-20b` in `.env` (no code change). The 20B model is weaker at
+choosing tools and at Malayalam, so eval numbers from it are not comparable with 120B numbers:
+note the model name in the results file (it is saved there). The tool list is also longer now
+(mail and calendar), which uses more tokens on every request.
+**Follow-up (Phase 9): `brain/router.py`** to send simple requests to the small model and only
+use the big one when needed. That is also the real fix for the daily limit.
+

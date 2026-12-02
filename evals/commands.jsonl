@@ -22,3 +22,13 @@
 {"id": 22, "text": "ഒരു തമാശ പറയൂ", "expected": "none", "lang": "ml"}
 {"id": 23, "text": "What is two plus two?", "expected": "none", "lang": "en"}
 {"id": 24, "text": "ഗുഡ് മോർണിംഗ്", "expected": "none", "lang": "ml"}
+{"id": 25, "text": "Do I have any new emails?", "expected": "list_emails", "lang": "en"}
+{"id": 26, "text": "Check my unread mail from today", "expected": "list_emails", "lang": "en"}
+{"id": 27, "text": "എനിക്ക് പുതിയ ഇമെയിൽ വല്ലതും ഉണ്ടോ?", "expected": "list_emails", "lang": "ml"}
+{"id": 28, "text": "Send an email to Priya saying I will be late tomorrow", "expected": "send_email", "lang": "en"}
+{"id": 29, "text": "പ്രിയയ്ക്ക് ഒരു ഇമെയിൽ അയക്കൂ, ഞാൻ നാളെ വൈകും എന്ന് പറയൂ", "expected": "send_email", "lang": "ml"}
+{"id": 30, "text": "What is on my calendar today?", "expected": "list_events", "lang": "en"}
+{"id": 31, "text": "നാളത്തെ എന്റെ ഷെഡ്യൂൾ എന്താണ്?", "expected": "list_events", "lang": "ml"}
+{"id": 32, "text": "Am I free on Friday afternoon?", "expected": "list_events", "lang": "en"}
+{"id": 33, "text": "Add a meeting with the design team tomorrow at 3 PM", "expected": "create_event", "lang": "en"}
+{"id": 34, "text": "നാളെ രാവിലെ ഒമ്പത് മണിക്ക് ഡെന്റിസ്റ്റ് അപ്പോയിന്റ്മെന്റ് കലണ്ടറിൽ ചേർക്കൂ", "expected": "create_event", "lang": "ml"}
