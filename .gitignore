@@ -10,3 +10,4 @@ ui/out/
 backend/models/
 logs/
 secrets/
+data/

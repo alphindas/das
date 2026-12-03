@@ -16,3 +16,5 @@ google-auth-oauthlib
 keyring
 tzlocal
 tzdata
+faster-whisper==1.2.1
+piper-tts==1.8.0

@@ -1,0 +1,296 @@
+{
+  "models": {
+    "small": "openai/gpt-oss-20b",
+    "big": "openai/gpt-oss-120b"
+  },
+  "commands": 38,
+  "runs": 1,
+  "calls": 38,
+  "not_measured": 0,
+  "not_measured_share": 0.0,
+  "accuracy_mean": 0.9736842105263158,
+  "accuracy_min": 0.9736842105263158,
+  "accuracy_max": 0.9736842105263158,
+  "per_run": [
+    0.9736842105263158
+  ],
+  "misses": [
+    {
+      "id": 29,
+      "text": "പ്രിയയ്ക്ക് ഒരു ഇമെയിൽ അയക്കൂ, ഞാൻ നാളെ വൈകും എന്ന് പറയൂ",
+      "expected": "send_email",
+      "got": [
+        "none"
+      ]
+    }
+  ],
+  "escalations": 3,
+  "routing": [
+    {
+      "run": 1,
+      "id": 1,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 2,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 3,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 4,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 5,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 6,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 7,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 8,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 9,
+      "route": "small",
+      "escalated": "bad arguments for screenshot",
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 10,
+      "route": "small",
+      "escalated": "bad arguments for screenshot",
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 11,
+      "route": "small",
+      "escalated": "bad arguments for read_clipboard",
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 12,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 13,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 14,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 15,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 16,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 17,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 18,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 19,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 20,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 21,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 22,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 23,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 24,
+      "route": "small",
+      "escalated": null,
+      "model": "openai/gpt-oss-20b"
+    },
+    {
+      "run": 1,
+      "id": 25,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 26,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 27,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 28,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 29,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 30,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 31,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 32,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 33,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 34,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 35,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 36,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 37,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "run": 1,
+      "id": 38,
+      "route": "big",
+      "escalated": null,
+      "model": "openai/gpt-oss-120b"
+    }
+  ]
+}

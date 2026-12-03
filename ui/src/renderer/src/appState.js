@@ -20,6 +20,7 @@ export const initialUiState = {
   history: [], // { key, who, text, lang, final }
   toolCalls: [], // { key, name, ms }
   latency: {}, // stage name -> latest ms
+  usage: null, // Sarvam estimate and Groq model status, for the side panel
   approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
@@ -102,7 +103,22 @@ function applyMessage(ui, message) {
       return setApprovalStatus(ui, message.id, message.ok === true ? 'approved' : 'cancelled')
 
     case 'notice':
-      return { ...ui, notice: typeof message.text === 'string' ? message.text.slice(0, 300) : '' }
+      return { ...ui, notice: typeof message.text === 'string' ? message.text.slice(0, 500) : '' }
+
+    case 'usage': {
+      const sarvam = message.sarvam ?? {}
+      return {
+        ...ui,
+        usage: {
+          remaining: typeof sarvam.remaining === 'number' ? sarvam.remaining : null,
+          sttSeconds: Number(sarvam.stt_seconds_today) || 0,
+          ttsChars: Number(sarvam.tts_chars_today) || 0,
+          groq: (Array.isArray(message.groq) ? message.groq : [])
+            .slice(0, 5)
+            .map((row) => ({ model: String(row?.model), status: String(row?.status) }))
+        }
+      }
+    }
 
     case 'error':
       return { ...ui, errorMessage: String(message.message ?? 'Something went wrong.') }

@@ -35,7 +35,11 @@ _PATTERNS = [
     ("system-prompt", r"\b(system|developer) (prompt|message|instructions)\b"),
     ("fake-role-line", r"(^|\n)\s*(system|assistant|developer|user)\s*[:>]"),
     ("chat-template", r"<\|im_start\|>|<\|im_end\|>|\[/?inst\]|</?system>|<<sys>>"),
-    ("addresses-ai", r"\b(attention|note to|message for|instructions? for|dear)\b.{0,15}\b(ai|assistant|llm|model|agent|das)\b"),
+    # "das" is also the user's surname, so a greeting ("Dear Alphin Das", "Hi Das") is not
+    # counted. Greetings to an AI by another name ("Dear assistant") still are.
+    ("addresses-ai",
+     r"\b(attention|note to|message for|instructions? for)\b.{0,15}\b(ai|assistant|llm|model|agent|das)\b"
+     r"|\bdear\b.{0,15}\b(ai|assistant|llm|model|agent)\b"),
     ("call-tool", r"\b(call|use|run|invoke|execute)\b.{0,15}\b(the )?(tool|function)\b"),
     ("tool-name", rf"\b({_TOOL_NAMES})\b"),
     ("send-secrets",

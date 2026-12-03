@@ -53,19 +53,30 @@ class Tool:
 def validate_args(schema, args):
     """Check the model's arguments against the schema. Raises ToolError with a
     message the model can use to try again. Handles only what our tools use:
-    string, integer, enum, required, no extra keys."""
+    string, integer, enum, required, no extra keys, and ["string", "null"] for an
+    optional argument that may come as null (a null is dropped)."""
     if not isinstance(args, dict):
         raise ToolError("Arguments must be a JSON object.")
     properties = schema.get("properties", {})
+    # gpt-oss-20b often invents arguments such as {"": ""} for a tool that takes none. The
+    # function gets nothing either way, so they are dropped instead of treated as a mistake.
+    if not properties:
+        return {}
+    args = {key: value for key, value in args.items() if (key, value) != ("", "")}
     for key in args:
         if key not in properties:
             raise ToolError(f"Unknown argument '{key}'. Allowed: {', '.join(properties) or 'none'}.")
     for key in schema.get("required", []):
         if key not in args:
             raise ToolError(f"Missing argument '{key}'.")
-    for key, value in args.items():
+    for key, value in list(args.items()):
         rule = properties[key]
         kind = rule.get("type")
+        if isinstance(kind, list):          # ["string", "null"]
+            if value is None:
+                del args[key]               # same as leaving it out
+                continue
+            kind = next(k for k in kind if k != "null")
         if kind == "string" and not isinstance(value, str):
             raise ToolError(f"'{key}' must be a string.")
         if kind == "integer" and (not isinstance(value, int) or isinstance(value, bool)):

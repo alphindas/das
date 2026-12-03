@@ -1,9 +1,30 @@
 """The one place where tools are registered. To add a tool: put it in a module's TOOLS
-list, and make sure that module is listed here."""
+list, and make sure that module is listed here.
+
+TOOL BUNDLES
+The LLM gets one of two fixed lists, to save tokens and still hit Groq's prompt cache:
+  "basic" (small model): everything except mail, calendar and WhatsApp, plus ask_bigger_model
+  "full"  (big model):   every tool
+The order and the descriptions never change between turns, so each list is byte-identical.
+"""
 
 from backend import config
 from backend.tools import mail_calendar, pc, web, whatsapp
 from backend.tools.base import Tool
+
+BIG_ONLY_GROUPS = ("mail", "calendar", "whatsapp")
+
+# Not a real tool: it is never run. Calling it means "give this request to the big model".
+ASK_BIGGER = "ask_bigger_model"
+ASK_BIGGER_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": ASK_BIGGER,
+        "description": "Hand this request to the bigger model. Use it for anything about email, "
+                       "calendar or WhatsApp, or a request that needs several steps.",
+        "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}},
+    },
+}
 
 # DAS_DEV only: a fake action that needs approval, to test the Approve / Cancel buttons and
 # spoken answers. Hidden from the LLM; the "test approval" phrase runs it directly.
@@ -22,6 +43,10 @@ def all_tools():
     return tools
 
 
-def groq_schemas(tools=None):
-    """What we tell the LLM it can call (hidden tools are left out)."""
-    return [t.schema() for t in (tools or all_tools()) if not t.hidden]
+def bundle_schemas(tools, bundle="full"):
+    """What we tell the LLM it can call (hidden tools are left out). bundle: "small"/"big",
+    the names of the two routes."""
+    basic = bundle == "small"
+    schemas = [t.schema() for t in tools
+               if not t.hidden and not (basic and t.group in BIG_ONLY_GROUPS)]
+    return schemas + [ASK_BIGGER_SCHEMA] if basic else schemas

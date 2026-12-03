@@ -13,7 +13,7 @@ import time
 from backend import config
 from backend.safety import guard
 from backend.tools.base import ToolError, validate_args
-from backend.tools.registry import all_tools
+from backend.tools.registry import all_tools, bundle_schemas
 
 ERROR_STATE_NOTE = "Error: "
 
@@ -36,8 +36,9 @@ class Executor:
     def __init__(self, tools=None):
         self.tools = {t.name: t for t in (tools if tools is not None else all_tools())}
 
-    def schemas(self):
-        return [t.schema() for t in self.tools.values() if not t.hidden]
+    def schemas(self, bundle="big"):
+        """The tool list for the "small" or "big" route (see registry.py)."""
+        return bundle_schemas(self.tools.values(), bundle)
 
     def needs_approval(self, tool, ctx):
         if tool.risk == "external":
@@ -72,7 +73,8 @@ class Executor:
 
         try:
             args = json.loads(args_json) if args_json else {}
-            validate_args(tool.parameters, args)
+            args = {} if args is None else args      # some models send "null" for "no arguments"
+            args = validate_args(tool.parameters, args)
             if tool.prepare is not None:
                 args = tool.prepare(args)
         except ValueError:

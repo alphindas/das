@@ -135,7 +135,7 @@ def world(monkeypatch, tmp_path):
 
     heard = []
 
-    def fake_stt(audio):
+    def fake_stt(audio, short_answer=False):
         text = heard.pop(0)
         return text, "en-IN"
 
@@ -343,7 +343,8 @@ def test_system_prompt_has_the_date_and_data_rule_and_reasoning_is_never_spoken(
     out = list(agent.stream_sentences(threading.Event(), executor=Executor([]), ctx=ToolContext()))
     assert out == ["Hello there."]
     system = agent.requests[0]["messages"][0]["content"]
-    assert "Today's date is" in system and "<<<DATA" in system
+    assert "<<<DATA" in system
+    assert any("The local time now is" in m["content"] for m in agent.requests[0]["messages"][1:] if m["role"] == "system")
 
 
 def test_stops_at_the_tool_limit_and_forces_a_last_answer_without_tools():

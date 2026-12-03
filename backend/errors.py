@@ -6,6 +6,7 @@ used mail or calendar).
 """
 
 RATE_LIMIT_TEXT = "I've hit today's usage limit, try again later."
+BUSY_TEXT = "I'm being rate limited right now. Try again in a minute."
 KEY_TEXT = "One of my API keys was rejected. Details are in the console."
 OFFLINE_TEXT = "I can't reach the internet right now."
 MIC_TEXT = "I can't use the microphone. Check that it is connected."

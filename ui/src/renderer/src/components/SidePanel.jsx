@@ -20,6 +20,18 @@ function Section({ title, empty, children }) {
   )
 }
 
+function usageRows(usage) {
+  if (!usage) return []
+  const left =
+    usage.remaining === null ? 'set DAS_SARVAM_CREDITS' : `about ₹${usage.remaining} (estimate)`
+  return [
+    ['Sarvam credits left', left],
+    ['Listened today', `${usage.sttSeconds} s`],
+    ['Spoken today', `${usage.ttsChars} characters`],
+    ...usage.groq.map((row) => [row.model, row.status])
+  ]
+}
+
 export default function SidePanel({ ui, liveRef, onAnswer, onClose }) {
   const fps = useFps(liveRef)
   // Newest first.
@@ -54,6 +66,15 @@ export default function SidePanel({ ui, liveRef, onAnswer, onClose }) {
               ) : (
                 <span className={`approval-status ${a.status}`}>{a.status}</span>
               )}
+            </li>
+          ))}
+        </Section>
+
+        <Section title="Usage" empty="Nothing counted yet.">
+          {usageRows(ui.usage).map(([label, value]) => (
+            <li key={label} className="timing-row">
+              <span>{label}</span>
+              <span>{value}</span>
             </li>
           ))}
         </Section>

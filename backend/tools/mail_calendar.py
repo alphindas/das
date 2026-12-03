@@ -40,6 +40,9 @@ MAX_LIST = 10
 _ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _ADDRESS = re.compile(r"^[^\s@<>,;\"']+@[^\s@<>,;\"']+\.[^\s@<>,;\"']+$")
 _NEWLINE = re.compile(r"[\r\n]")
+# What "send it to myself" can arrive as.
+SELF_WORDS = {"me", "myself", "self", "my self", "my email", "my own email", "my mail", "my gmail",
+              "എനിക്ക്", "എനിക്ക് തന്നെ", "എനിക്കു തന്നെ", "എനിക്കുതന്നെ", "ഞാൻ", "എന്റെ", "എന്റെ ഇമെയിൽ"}
 HEADERS = ["From", "Reply-To", "Subject", "Date", "Message-ID", "References"]
 
 
@@ -157,22 +160,38 @@ def read_email(email_id):
 
 
 # ---------- sending mail ----------
+def own_address():
+    """The user's own address, from the Google account DAS is logged in to."""
+    profile = _call(_gmail().users().getProfile(userId="me"))
+    address = str(profile.get("emailAddress", "")).strip()
+    if not _ADDRESS.match(address):
+        raise ToolError("Google did not give the user's own email address.")
+    return address
+
+
 def resolve_recipient(to):
-    """An address, or a contact name from secrets/contacts.json, as a plain checked address."""
+    """"me", or a contact NAME from secrets/contacts.json, as the exact address.
+
+    An address typed by the model is never accepted: it would have been built from what
+    speech-to-text heard ("alphinbas at gmail"), or copied from an email or web page."""
     to = to.strip()
     if _NEWLINE.search(to):
         raise ToolError("That recipient is not valid.")
-    if "@" not in to:
-        entry = load_contacts().get(to.casefold())
-        address = entry["email"] if entry else None
-        if address is None:
-            raise ToolError("There is no contact with that name. Ask the user for the email address "
-                            "(or they can add the name to secrets/contacts.json).")
-        return address
-    address = parseaddr(to)[1]
-    if not _ADDRESS.match(address):
-        raise ToolError("That is not a valid email address.")
-    return address
+    name = " ".join(to.casefold().split())
+    if name in SELF_WORDS:
+        return own_address()
+    if "@" in to:
+        raise ToolError("Email addresses are never taken from speech. Give a saved contact's NAME, or "
+                        "'me' for the user themself. A new address has to be added by the user as "
+                        "\"email\" under that name in secrets/contacts.json. Do not ask them to say it.")
+    entry = load_contacts().get(name)
+    if entry is None:
+        raise ToolError("There is no contact with that name. The user can add it, with an \"email\", "
+                        "in secrets/contacts.json. Do not ask them to say the address.")
+    if not entry["email"]:
+        raise ToolError("That contact is saved but has no email address. The user can add \"email\" to "
+                        "it in secrets/contacts.json. Do not ask them to say the address.")
+    return entry["email"]
 
 
 def _single_address(header_value):
@@ -223,7 +242,7 @@ def prepare_send(args):
         final["references"] = (_header(headers, "References") + " " + message_id).strip()
     else:
         if not args.get("to"):
-            raise ToolError("Who should the email go to? An address or a contact name is needed.")
+            raise ToolError("Who should the email go to? A contact name, or 'me', is needed.")
         final["to"] = resolve_recipient(args["to"])
 
     if not final["subject"]:
@@ -297,8 +316,14 @@ def prepare_event(args):
     return {"title": title, "start": start.isoformat(), "end": end.isoformat()}
 
 
+def _clock_time(moment):
+    """3:00 PM. These sentences are read aloud, so no 24-hour times."""
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
 def _nice_time(iso):
-    return datetime.fromisoformat(iso).strftime("%a %d %b %H:%M")
+    moment = datetime.fromisoformat(iso)
+    return f"{moment:%a %d %b} {_clock_time(moment)}"
 
 
 def create_event(title, start, end):
@@ -311,7 +336,7 @@ def create_event(title, start, end):
 
 
 def describe_event(a):
-    return f"create the event {a['title']!r} on {_nice_time(a['start'])} until {_nice_time(a['end'])[-5:]}"
+    return f"create the event {a['title']!r} on {_nice_time(a['start'])} until {_clock_time(datetime.fromisoformat(a['end']))}"
 
 
 def details_event(a):
@@ -349,7 +374,8 @@ TOOLS = [
         name="list_emails", group="mail", risk="read", icon="mail", func=list_emails, private=True,
         description=("Search the user's Gmail. Gives id, sender, date, subject and a snippet for each "
                      "match. Gmail search words work: is:unread, newer_than:1d, from:name, "
-                     "subject:word. Empty query = latest mail."),
+                     "subject:word. Empty query = latest mail. Do NOT use it to find someone's address before "
+                     "sending a new email: send_email only needs their name."),
         parameters={"type": "object", "properties": {
             "query": {"type": "string", "maxLength": 200},
             "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}},
@@ -368,8 +394,10 @@ TOOLS = [
         name="send_email", group="mail", risk="external", icon="mail", func=send_email, private=True,
         description=("Send an email from the user's Gmail. The user must approve it. To reply to a "
                      "mail, give reply_to_id (from list_emails) and leave 'to' out: the address comes "
-                     "from the original mail. For a new mail give 'to' (an address, or a contact name "
-                     "the user has saved) and a subject. Write the body yourself, in the user's voice."),
+                     "from the original mail. For a new mail give 'to' and a subject, and call this at once without "
+                     "searching the inbox first. 'to' is a saved contact's "
+                     "NAME in English letters, or 'me' for the user themself; never an email address: "
+                     "DAS looks it up. Write the subject and body yourself, in the user's voice."),
         parameters={"type": "object", "properties": {
             "to": {"type": "string", "maxLength": 200},
             "subject": {"type": "string", "maxLength": MAX_SUBJECT_CHARS},
@@ -392,11 +420,13 @@ TOOLS = [
         private=True,
         description=("Create an event on the user's main Google Calendar (no guests are invited). The "
                      "user must approve it. start and end are local time like 2026-12-03T15:00; "
-                     "end is optional (default one hour)."),
+                     "end is optional: leave it out or give null for a one-hour event."),
         parameters={"type": "object", "properties": {
             "title": {"type": "string", "maxLength": 200},
             "start": {"type": "string", "maxLength": 40},
-            "end": {"type": "string", "maxLength": 40}}, "required": ["title", "start"]},
+            # null is allowed: the model sometimes sends "end": null, and Groq refused the
+            # whole reply when the schema said "string" only. prepare_event adds one hour.
+            "end": {"type": ["string", "null"], "maxLength": 40}}, "required": ["title", "start"]},
         prepare=prepare_event, describe=describe_event, details=details_event,
     ),
 ]

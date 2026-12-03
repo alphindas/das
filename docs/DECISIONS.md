@@ -388,7 +388,8 @@ question and card go to the UI only.
 - **The recipient is never decided by the model when replying.** `prepare` reads the original
   mail and takes the address from it (the `Reply-To` header if present, like a mail program,
   else `From`). If `Reply-To` differs from `From`, the spoken question and the card both say
-  so, with both addresses. For a new mail, `to` is an address or a contact name; either way
+  so, with both addresses. For a new mail, `to` is an address or a contact name (changed 2026-12-03: never an address, see
+  "Fixes from the Block 1 voice test"); either way
   the question shows the exact address.
 - What you approve is what runs: a new `prepare` step turns the model's arguments into final
   ones *before* the question; the question, the card and the action all use them.
@@ -592,3 +593,223 @@ exact registered command line, including a path with a space, and that the doubl
 `npm run autostart:status` now reads the real Run value from the registry, prints it, and reports
 PROBLEM if it contains `\"`. Unit tests could not catch this before because they never looked at what
 Electron writes; the registry check does.
+
+
+## Final build, Block 1 - Make it last (2026-12-03)
+
+The GitHub repository is now https://github.com/alphindas/delulu (the folder stays `D:\das`).
+
+**What:** a model router with fallback, fewer tokens per turn, a Sarvam credit estimate, and an
+offline voice (faster-whisper + Piper) that takes over when Sarvam fails. Details:
+`docs/ARCHITECTURE.md` ("Block 1").
+
+**Decisions (Alphin's)**
+
+- **Router: word rules, then escalate.** `openai/gpt-oss-20b` for chit-chat and simple commands,
+  `openai/gpt-oss-120b` for mail, calendar, WhatsApp, several steps and long requests. If the small
+  model's first reply asks for 3+ tools, an unknown or big-only tool, has bad arguments, or is empty
+  or garbled, it is thrown away and the big model is asked. **Only before any tool has run.**
+  Alternative: ask a model to classify each request (more delay and quota).
+- **Two fixed tool bundles** (basic, full), byte-identical each turn so Groq's prompt cache hits.
+  The basic one has `ask_bigger_model`. Alternative: pick tools per request (cache rarely hits).
+- **Fallback chains:** small: 20b -> 120b -> `qwen/qwen3.8-27b`. Big: 120b -> 20b -> Qwen.
+  The first choice was `llama-3.3-70b-versatile` in the middle, but **it is not available on
+  Alphin's Groq account** (404 `model_not_found`). **Qwen goes last because its Malayalam is weak**
+  (garbled jokes and a stray Chinese word in a quick test). No `llama-3.1-8b-instant`.
+- **Qwen's thinking is never spoken, shown or stored:** `reasoning_format="hidden"`, plus a filter
+  that removes `<think>...</think>` from the stream of every model.
+- **Sarvam credits are an estimate** from the balance and date in `.env` and counted use (Rs 30 per
+  hour of audio, Rs 30 per 10,000 characters). Warning below 20%; near zero, or on Sarvam's
+  out-of-credits error (402 or `insufficient_quota_error`), the offline voice takes over and DAS
+  says so once.
+- **Offline speech-to-text is English only.** Audio that is probably not English, or comes out empty
+  or garbled, is refused: DAS says once "In offline mode I understand English only" and never guesses.
+
+**Offline voices: what was found, and their licences**
+
+| Model | Source | Licence |
+|---|---|---|
+| faster-whisper `small` (speech-to-text) | Hugging Face `Systran/faster-whisper-small`, pinned commit | MIT |
+| English voice `en_US-ljspeech-medium` | Hugging Face `rhasspy/piper-voices` v1.0.0 | Model card: dataset (LJ Speech) is **public domain**, voice trained from scratch |
+| Malayalam voice `ml-multi-low` (IMaSC, 8 speakers, 16 kHz) | thennal.net/projects/malayalam_tts | Author's page: model released under **Apache 2.0**. Training data (IMaSC): **CC BY-SA 4.0**. Neither is non-commercial. Two things are unclear, see below |
+
+- **English voice changed from `en_US-lessac-medium` to `en_US-ljspeech-medium`.** Why: lessac's
+  dataset is under a "Research Licence Agreement" that allows research only and excludes commercial
+  use. The lessac files were deleted from `backend/models/`. `hfc_female` and `ryan` were also
+  rejected (non-commercial, finetuned from lessac).
+- **Malayalam voice licence, plainly:** not non-commercial. Credit is due to the IMaSC authors
+  (Gopinath, Thennal, Nair, Swaraj, Sachin, 2022). Unclear: (1) the MODEL_CARD inside the download
+  states no licence, so Apache 2.0 rests on the project web page alone; (2) the page does not say
+  which base model the voice was trained from (if it was finetuned from lessac, as many Piper
+  voices are, the research-only terms might matter), and whether CC BY-SA's share-alike reaches a
+  model trained on the data is not settled. Ask the author before using it commercially.
+- A Malayalam voice **does exist**. Chosen: the IMaSC one (what CLAUDE.md names). Also found, not
+  used: `ml_IN-meera-medium` and `ml_IN-arjun-medium` in `rhasspy/piper-voices` (22 kHz, trained on
+  an Indic TTS corpus, dataset licence "see URL"). If a voice file is missing, DAS says "I can't
+  speak Malayalam offline" once and shows the text.
+- Every downloaded file is checked against a pinned SHA-256. Only the two expected files are taken
+  out of the Malayalam archive.
+- **GPL-3.0:** `piper-tts` is GPL-3.0-or-later. Using it for yourself is fine. If DAS is ever
+  *distributed* with it (an installer, a bundle), the whole combined program must be offered under
+  GPL terms. Ways out then: run Piper as a separate program, or use another offline voice.
+- `faster-whisper==1.2.1` and `piper-tts==1.8.0` are pinned.
+
+**Measured on this laptop (i5-12450H, on battery), 2026-12-03**
+
+- **Offline speech-to-text takes about 10-11 s per command** (10.4-11.7 s once loaded; the first one
+  17-20 s including loading), on battery. Not measured on mains power. The plan had guessed 1-2 s;
+  that was wrong. One pass of the `small` encoder costs about 10 s whatever the thread count or
+  window length. The encoder is run once and used for both language detection and words (running it
+  twice took 20 s). Alternatives not taken: the `base` model (faster, less accurate), or the GPU
+  (needs CUDA libraries). So offline mode is usable but slow.
+- Offline voice: the first sentence takes about 6 s (English) or 8 s (Malayalam) to load and speak,
+  later ones 0.4-1.5 s.
+- **Offline, a spoken yes/no is strictly English-only.** It counts only if Whisper is at least 80%
+  sure the audio is English. Why: a Malayalam "venda" (no) forced into English came out as "Bye
+  now.", so it could as easily invent "Okay" and approve a send. Anything else is "unclear": DAS asks
+  once more, then it is a no; the on-screen buttons work. So **Malayalam yes/no does not work
+  offline**, and a heavily accented English "yes" may need the button.
+- These tests used the Piper voices as test audio, **not a person's voice**.
+- Prompt cache: the second small-model turn had 1,024 of 1,233 prompt tokens cached.
+- **A real "Do I have any new emails?" turn (2026-12-03):** 2 requests, 4,543 prompt tokens (3,584
+  cached) + 102 completion = **4,645 in total, about 1,060 not cached**. The cache was warm; with a
+  cold one more of it counts.
+
+  | Part | Tokens per request | In the turn |
+  |---|---|---|
+  | Tool schemas (15; by size: pc 48%, mail 21%, calendar 13%, web 9%, WhatsApp 8%) | 1,131 | 2,262 |
+  | System prompt | 622 | 1,244 |
+  | Question, date note, framing | about 110 | about 220 |
+  | Mail tool call and result (5 mails, 2,182 characters) | - | 815 |
+  | Reply | - | 102 |
+
+  (Small route: 460 system + 633 for 10 schemas.) An earlier note here said about 7,900 tokens: that
+  was measured with **faked tool results** (every tool returned "done", so the model made extra
+  calls, four requests in all). It did not describe a real mail turn.
+- `list_emails` was not changed: it already returns only sender, subject, date and a snippet of at
+  most 200 characters (Gmail `format="metadata"`, 5 by default, 10 at most). Full text comes only
+  from `read_email`.
+- Groq limits seen in response headers (Qwen and both gpt-oss alike): 1,000 requests a day, 8,000
+  tokens a minute. The daily token limit is not in the headers.
+
+**Choices made without asking (small, easy to change)**
+
+- History: 12 messages; older replies cut to 400 characters. Date and time moved out of the system
+  prompt into a short note before the newest message (the clock made caching impossible).
+- A per-minute limit is waited out only if it is 5 s or less; otherwise the next model is used. This
+  also happens after a tool has run: the results are sent along, nothing is run twice.
+- The small model's first reply is held until it is complete, then checked, so it starts speaking a
+  little later.
+- After a Sarvam failure DAS stays offline for 5 minutes (1 hour when out of credits).
+- Sarvam timeouts: speech-to-text 10 s, voice 8 s.
+- Offline models are downloaded by a command, not on first failure: Sarvam often fails exactly
+  when there is no internet. Until then a banner says so and errors behave as before.
+- `DAS_LLM_MODEL` is no longer read (`DAS_MODEL_SMALL`, `DAS_MODEL_BIG`, `DAS_MODEL_FALLBACK`).
+- Offline mode covers the voice only. The LLM is still Groq, so without internet DAS cannot answer.
+
+**Live tool-choice evals through the router (2026-12-03, 1 run, 38 commands)**
+(`evals/results-2026-12-03-123711.json`)
+
+- **97% (37 of 38), 3 escalations.** The miss: the Malayalam "send Priya an email" (#29) got no tool
+  call (a repeat called `list_emails` instead). One run only, text input only.
+- All 3 escalations were avoidable: `gpt-oss-20b` sends invented arguments such as `{"": ""}` to tools
+  that take none (`screenshot`, `read_clipboard`). Fixed in `validate_args`: such arguments are
+  ignored; tools with parameters are as strict as before. Those commands were re-checked and no
+  longer escalate. The full run was not repeated after the fix.
+
+### Fixes from the Block 1 voice test (2026-12-03)
+
+**1. "ശബ്ദം കുറയ്ക്കുക" was answered "Volume reduced."**
+- Cause: tool results are English, and the only language rule sat at the top of the system prompt,
+  so the small model sometimes copied the result. Reproduced with the real model: 4 of 10 short
+  Malayalam commands got an English reply.
+- Decided: the per-turn note next to the question now names the reply language, taken from the script
+  of the user's words. Same check afterwards: 0 of 10. The cached system prompt is unchanged.
+- Alternatives: translate tool results (a second model call); fixed Malayalam phrases per tool (every
+  new tool would need them). Still English by earlier design: the approval question and fixed system
+  sentences.
+
+**2 and 3. Who a new email goes to**
+- `to` is only "me" (the Google account's own address, from the Gmail profile) or a saved contact's
+  name with an `"email"` in `secrets/contacts.json`. **An address from the model is refused**, even
+  a well-formed one.
+- Why: an address built from speech can be silently wrong ("alphinbas at gmail").
+- Cost: to write to a new person you first add them to the file. Replies still go to the address on
+  the original mail. The question and the card show the exact address.
+- Alternatives: allow a spoken address and rely on the approval (long addresses are easy to approve
+  wrongly); allow addresses seen in the inbox (an incoming email could then choose the recipient).
+- `contacts.json` saved with a byte-order mark now loads; a broken file now says so in the log.
+
+**4. Offline speech-to-text returned "empty" twice**
+- **Cause not proven.** The audio was not kept and the log had no numbers. "empty" meant either no
+  text or `no_speech > 0.6`. In tests silence and noise produce text ("you"), not nothing, so the
+  second is the likely one: Whisper judged the long recording to be mostly not speech.
+- Decided: the threshold stays (it is what stops "you" from silence). Every offline recognition now
+  logs length, loud and quiet levels, language, no_speech, logprob (never the words), and the reason
+  is "no words" or "sounds like no speech". `DAS_STT_DEBUG=1` keeps the last 5 refused recordings in
+  `logs/offline_stt/` (off by default: it is your voice).
+- Alternative not taken: refuse only when no_speech is high AND logprob is low (faster-whisper's own
+  default). It would let noise through as words, and there is no recording to justify it yet.
+
+**5. "Iâ€™m" in backend.log:** the file is valid UTF-8. Windows PowerShell 5.1 reads it as ANSI.
+Use `Get-Content D:\das\logsackend.log -Encoding UTF8 -Tail 50`.
+
+**6. Guard flag in list_emails:** rule `addresses-ai`, a false positive. The pattern listed "das" as
+a name for an AI, so a greeting "Dear <name> Das" matched.
+- Decided (owner): "das" no longer counts after a greeting (Dear, Hi, Hello, Hey, with or without a
+  name). "Attention DAS", "note to DAS", "message for DAS", "instructions for DAS" still flag, and so
+  does "Dear assistant / AI / model". Checked on the real inbox: no flag among the latest 10 mails.
+- Cost: "Dear DAS, do X" is no longer caught by this rule. The guard is only an early warning; the
+  untrusted flag and the approval are the protection.
+
+**7. "In offline mode I understand English only"**
+- It was marked as said before it was played, and nothing was logged, so a failed or interrupted
+  playback was lost for the whole offline spell and the log could not show which happened.
+- Decided: it counts only after it was fully spoken; the log shows the sentence, or that it was not
+  spoken, or that later refusals are screen-only.
+
+**8. Sending a mail searched the inbox first**
+- Cause, from the model's own reasoning: "Probably need to find Rahul email". It looked for the
+  address in the inbox. Nothing said it did not need to.
+- Decided: the mail rules and both tool descriptions now say to call `send_email` at once with the
+  name. Measured with the real big model on 20 new-mail requests: 6 searched first before, 0 after.
+  A reply still calls `list_emails` first (it needs the mail's id).
+- Alternative: block `list_emails` in code for such turns (code cannot reliably tell a new mail from
+  a reply).
+- Live tests for this are in `tests/test_models_live.py` (run with `DAS_LIVE_TESTS=1`).
+
+**Evals after these fixes (1 run, 38 commands, text only):** 100% tool choice (38 of 38), 1
+escalation (#11, a badly formed tool call from the small model).
+(`evals/results-2026-12-03-141432.json`) One run is not a stable rate.
+
+**9. The time was spoken as "2026-12-03T14:27"**
+- Cause: "tell me the time" with "and" went to the big model, whose mail rules said "Give times as
+  local ISO like 2026-12-03T15:00"; the per-turn note also gave the time as "14:27". Measured: 10 of
+  12 real replies used a 24-hour time, in English and Malayalam.
+- Decided: the note gives the time already in spoken form ("2:27 PM", and for Malayalam turns
+  "ഉച്ചയ്ക്ക് 2:27") and says never to speak 24-hour or ISO times, also from tool results. The ISO
+  rule now covers tool arguments only. The spoken calendar approval question uses 12-hour times too.
+  The timezone name left the note (it was being read aloud). The note stays after the history, so
+  the cached prefix is unchanged apart from the one reworded rule.
+- After: 0 of 14. "In two hours" still produced correct ISO arguments.
+- Alternative: rewrite times in the reply before speech (patches text, can corrupt other numbers).
+- Malayalam day words (രാത്രി, പുലർച്ചെ, രാവിലെ, ഉച്ചയ്ക്ക്, ഉച്ചകഴിഞ്ഞ്, വൈകുന്നേരം) and their hours are
+  in `prompts.py`.
+- Seen while testing: the big model sent `"end": null` to `create_event` (fixed, see 10).
+
+**10. `create_event` with `"end": null` made Groq refuse the whole reply**
+- Cause: `end` was already optional (code adds one hour), but its schema type was `"string"` only, so
+  an explicit null failed Groq's schema check and the turn ended in an error. Seen once.
+- Decided: the type is `["string", "null"]` and a null is treated as left out.
+- Also: when Groq refuses a tool call and **no tool has run yet**, DAS asks once more (on the small
+  route it still escalates to the big model first). After any tool has run it never retries. If the
+  model had said a sentence before the refused call, it may be said twice.
+- Alternative: only the retry (the same null could come twice).
+- **Not checked against the live API** (daily quota used up). Groq's docs use `["string", "null"]`
+  for structured outputs, not specifically for tool calls. If every mail or calendar request fails
+  after this change, this schema is the first suspect.
+- Other optional arguments still do not accept null; the one retry covers them.
+
+**Evals not rerun** after the time-format prompt change (item 9) or this schema change. The last
+score (38 of 38) is from before both. Rerun `python -m evals.run_evals --runs 1` when the
+`gpt-oss-120b` daily quota resets.

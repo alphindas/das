@@ -1,13 +1,23 @@
-"""The LLM part: stream the answer from Groq one sentence at a time, and run tools."""
+"""The LLM part: stream the answer from Groq one sentence at a time, and run tools.
 
+Which model answers is decided by backend/brain/router.py. This file does the talking to
+Groq: building the messages, moving down the model chain on a rate limit, throwing away a
+bad first reply from the small model, and counting tokens.
+"""
+
+import groq
 from groq import Groq
 
 from backend import config
-from backend.brain.prompts import build_system_prompt
-from backend.brain.sentences import SentenceSplitter
+from backend.brain import router
+from backend.brain.prompts import build_system_prompt, build_time_note
+from backend.brain.sentences import SentenceSplitter, ThinkFilter
+from backend.errors import BUSY_TEXT, RATE_LIMIT_TEXT
 
-HISTORY_MESSAGES = 20
+HISTORY_MESSAGES = 12
+OLD_REPLY_CHARS = 400                       # older replies of DAS are cut to this
 MAX_ROUNDS = config.MAX_TOOL_CALLS + 3      # a safety net; the tool limit normally ends it first
+SHORT_WAIT_SECONDS = 5                      # a per-minute limit this short is simply waited out
 
 LIMIT_NOTE = (
     f"You reached the limit of {config.MAX_TOOL_CALLS} tool calls for this request, so you must "
@@ -17,8 +27,14 @@ LIMIT_NOTE = (
 
 
 class Agent:
-    def __init__(self):
-        self.groq = Groq(api_key=config.require_key("GROQ_API_KEY"))
+    limits = None       # which models have used up their day (router.Limits)
+    last_turn = None    # route, model and token counts of the latest turn, for the logs
+
+    def __init__(self, limits=None):
+        # max_retries=0: the SDK would otherwise sit and retry a rate limit by itself.
+        # We want to move to the next model instead.
+        self.groq = Groq(api_key=config.require_key("GROQ_API_KEY"), max_retries=0)
+        self.limits = limits or router.Limits(config.GROQ_LIMITS_FILE)
         self.history = []   # user and assistant messages only; the system prompt is added fresh each turn
 
     def add_user(self, text):
@@ -29,6 +45,25 @@ class Agent:
         Tool calls and tool results are NOT stored: they only live inside one turn."""
         if text:
             self.history.append({"role": "assistant", "content": text})
+
+    def _messages(self, route):
+        """Fixed system prompt, short history, then the date and time, then the question.
+        The part that changes comes last, so the part before it can be cached."""
+        recent = self.history[-HISTORY_MESSAGES:]
+        trimmed = []
+        for number, message in enumerate(recent):
+            text = message["content"]
+            old_reply = message["role"] == "assistant" and number < len(recent) - 2
+            if old_reply and len(text) > OLD_REPLY_CHARS:
+                message = {**message, "content": text[:OLD_REPLY_CHARS] + "…"}
+            trimmed.append(message)
+        question = next((m["content"] for m in reversed(recent) if m["role"] == "user"), "")
+        note = {"role": "system", "content": build_time_note(question)}
+        if trimmed and trimmed[-1]["role"] == "user":
+            trimmed.insert(len(trimmed) - 1, note)
+        else:
+            trimmed.append(note)
+        return [{"role": "system", "content": build_system_prompt(route)}] + trimmed
 
     def stream_sentences(self, cancel, on_token=None, on_first_answer_token=None,
                          executor=None, ctx=None):
@@ -44,9 +79,13 @@ class Agent:
         Only `delta.content` is the answer. gpt-oss also streams its private thinking in
         `delta.reasoning`. That is counted as activity but never spoken, shown or stored.
         """
-        # A new system prompt every turn, so today's date is always right.
-        messages = [{"role": "system", "content": build_system_prompt()}]
-        messages += self.history[-HISTORY_MESSAGES:]
+        question = next((m["content"] for m in reversed(self.history) if m["role"] == "user"), "")
+        route, why = router.pick_route(question)
+        if self.limits is None:
+            self.limits = router.Limits()
+        stats = self.last_turn = {"route": route, "route_reason": why, "model": None, "models": [], "escalated": None,
+                                  "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}
+        messages = self._messages(route)
         seen_first = [False]
 
         def first_token():
@@ -56,13 +95,58 @@ class Agent:
                     on_first_answer_token()
 
         use_tools = executor is not None and ctx is not None
-        for _ in range(MAX_ROUNDS):
-            schemas = executor.schemas() if use_tools else None
-            text, calls = yield from self._one_round(
-                messages, schemas, cancel, on_token, first_token)
+        rounds = 0
+        retried = False             # a refused tool call is asked again at most once
+        while rounds < MAX_ROUNDS:
+            # The small model's FIRST reply is held back and checked before anything is
+            # said or run. Nothing has happened yet, so it can safely be thrown away.
+            hold = route == router.SMALL and use_tools and rounds == 0
+            schemas = executor.schemas(route) if use_tools else None
+            problem, text, calls = None, "", []
+            try:
+                stream = self._open_stream(route, messages, schemas, cancel, stats)
+                if stream is None:
+                    if not cancel.is_set():
+                        first_token()
+                        yield BUSY_TEXT if self.limits.available(route) else RATE_LIMIT_TEXT
+                    return
+                reader = self._read(stream, cancel, on_token, first_token, stats)
+                if hold:
+                    held, (text, calls) = _drain(reader)
+                    if cancel.is_set():
+                        return
+                    problem = router.check_first_reply(text, calls, executor)
+                    if problem is None:
+                        yield from held
+                else:
+                    text, calls = yield from reader
+            except groq.APIError as e:
+                # Groq itself refuses a reply whose tool call does not fit the schema.
+                # rounds == 0 means no tool has run yet, so asking again repeats no action.
+                if not router.is_bad_tool_call_error(e) or rounds > 0:
+                    raise
+                if hold:
+                    problem = "badly formed tool call"
+                elif retried:
+                    raise
+                else:
+                    retried = True
+                    if cancel.is_set():
+                        return
+                    print("[DAS] Groq refused a tool call before any tool ran; asking once more.")
+                    continue
+
+            if problem:
+                print(f"[DAS] router: escalated to the big model: {problem}")
+                stats["escalated"] = problem
+                route = router.BIG
+                messages = self._messages(route)
+                continue                      # ask again; no tool has run
+
             if cancel.is_set() or not calls or not use_tools:
                 return
 
+            rounds += 1
             messages.append({
                 "role": "assistant",
                 "content": text or None,
@@ -83,28 +167,59 @@ class Agent:
                 messages.append({"role": "system", "content": LIMIT_NOTE})
                 use_tools = False
 
-    def _one_round(self, messages, schemas, cancel, on_token, first_token):
+    def _open_stream(self, route, messages, schemas, cancel, stats):
+        """Start a streamed request on the first model of the route that will take it.
+        Returns the stream, or None if no model can (or the user interrupted).
+
+        After a tool has run this may still move to another model: the conversation so far
+        (including the tool results) is sent along, so nothing is run again."""
+        for model in self.limits.available(route):
+            waited = retried = False
+            while True:
+                if cancel.is_set():
+                    return None
+                kwargs = router.model_params(model)
+                if schemas:
+                    kwargs.update(tools=schemas, tool_choice="auto")
+                try:
+                    stream = self.groq.chat.completions.create(
+                        model=model, messages=list(messages), stream=True, **kwargs)
+                except groq.APIConnectionError:
+                    if retried:
+                        raise
+                    retried = True
+                    continue
+                except groq.APIStatusError as e:
+                    kind, wait = router.classify_error(e)
+                    if kind == "other":
+                        raise
+                    if kind == "daily":
+                        self.limits.mark_used_up(model, wait)
+                    elif kind == "minute" and not waited and wait is not None and wait <= SHORT_WAIT_SECONDS:
+                        waited = True
+                        cancel.wait(wait + 0.2)
+                        continue
+                    print(f"[DAS] router: {model} not available (error {e.status_code}, {kind}); "
+                          "trying the next model.")
+                    break
+                stats["model"] = model                      # the latest one asked
+                if model not in stats["models"]:
+                    stats["models"].append(model)
+                print(f"[DAS] model: {model} ({route} route)")
+                return stream
+        return None
+
+    def _read(self, stream, cancel, on_token, first_token, stats):
         """One streamed LLM answer. Yields sentences; returns (answer_text, tool_calls)."""
-        kwargs = {}
-        if schemas:
-            kwargs["tools"] = schemas
-            kwargs["tool_choice"] = "auto"
-        stream = self.groq.chat.completions.create(
-            model=config.LLM_MODEL,
-            messages=messages,
-            max_tokens=1024,
-            temperature=0.6,
-            reasoning_effort="low",
-            stream=True,
-            **kwargs,
-        )
         splitter = SentenceSplitter()
+        thoughts = ThinkFilter()
         said = []
         pieces = {}                       # tool call index -> {"id", "name", "arguments"}
         try:
             for chunk in stream:
                 if cancel.is_set():
                     return "".join(said), []
+                _count_tokens(chunk, stats)
                 if not chunk.choices:
                     continue
                 if on_token:
@@ -118,13 +233,17 @@ class Agent:
                     if function is not None:
                         slot["name"] += getattr(function, "name", None) or ""
                         slot["arguments"] += getattr(function, "arguments", None) or ""
-                text = delta.content
+                text = thoughts.feed(delta.content or "")
                 if not text:
                     continue
                 first_token()
                 said.append(text)
                 for sentence in splitter.feed(text):
                     yield sentence
+            tail = thoughts.flush()
+            said.append(tail)
+            for sentence in splitter.feed(tail):
+                yield sentence
             rest = splitter.flush()
             if rest and not cancel.is_set():
                 yield rest
@@ -134,3 +253,24 @@ class Agent:
         for number, call in enumerate(calls):
             call["id"] = call["id"] or f"call_{number}"
         return "".join(said), calls
+
+
+def _drain(generator):
+    """Run a generator to its end. Returns (everything it yielded, what it returned)."""
+    items = []
+    while True:
+        try:
+            items.append(next(generator))
+        except StopIteration as stop:
+            return items, stop.value
+
+
+def _count_tokens(chunk, stats):
+    """Add up token use. Groq puts it on the last chunk, in x_groq.usage."""
+    usage = getattr(chunk, "usage", None) or getattr(getattr(chunk, "x_groq", None), "usage", None)
+    if usage is None:
+        return
+    stats["prompt_tokens"] += getattr(usage, "prompt_tokens", 0) or 0
+    stats["completion_tokens"] += getattr(usage, "completion_tokens", 0) or 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    stats["cached_tokens"] += getattr(details, "cached_tokens", 0) or 0

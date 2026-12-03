@@ -1,5 +1,6 @@
 """Prompts DAS gives to the LLM."""
 
+import re
 from datetime import datetime
 
 from backend import config
@@ -36,12 +37,16 @@ _TOOL_RULES = (
 
 _MAIL_RULES = (
     "EMAIL AND CALENDAR: use list_emails / read_email to check mail and list_events for the "
-    "calendar. Give times as local ISO like 2026-12-03T15:00; work out 'tomorrow' and 'in two "
-    "hours' from the current date and time above. When you summarise mail, say who it is from "
+    "calendar. In tool arguments (never in what you say) write times as local ISO like 2026-12-03T15:00; work out 'tomorrow' and 'in two "
+    "hours' from the current date and time you are given. When you summarise mail, say who it is from "
     "and the point in one short sentence each, and never more than three mails aloud. To reply, "
     "first find the mail with list_emails, then call send_email with reply_to_id (leave 'to' "
-    "out). Never invent an email address; if you do not have one, ask the user. The user "
-    "approves every send and every new event, so just call the tool when they ask."
+    "out). For a new mail, 'to' is the person's NAME, or 'me' when the user means themself "
+    "('send it to myself'). For a new mail call send_email straight away: do NOT call "
+    "list_emails or read_email first. You do not need the person's email address; DAS looks it "
+    "up from the name, and the user sees the exact address before anything is sent. Never ask "
+    "for, spell out or build an address. If there is no subject, write a short one. The user approves every send and every new event, so just call the "
+    "tool when they ask."
 )
 
 _WHATSAPP_RULES = (
@@ -51,11 +56,64 @@ _WHATSAPP_RULES = (
 )
 
 
-def build_system_prompt(now=None):
-    """The system prompt with today's date. Call it at the start of every turn,
-    so DAS still knows the right date if it runs for days."""
+_BASIC_RULES = (
+    "You do not have email, calendar or WhatsApp message tools yourself. If the request needs "
+    "them (checking or sending mail, events, messaging a person), or needs several steps, call "
+    "ask_bigger_model and say nothing else. Opening a website, including WhatsApp, you can do."
+)
+
+_CLOCK_RULE = "Today's date and the time are given in a system note just before the user's latest message."
+
+
+def build_system_prompt(route="big"):
+    """The long, FIXED part of the instructions. It must be byte-identical on every turn, so
+    that Groq's prompt cache hits (cached tokens do not count towards the limits). Anything
+    that changes (date, time) goes into build_time_note() instead."""
+    rules = _BASIC_RULES if route == "small" else f"{_MAIL_RULES} {_WHATSAPP_RULES}"
+    return f"{_BASE_PROMPT} {_CLOCK_RULE} {_FRESHNESS_RULES} {_TOOL_RULES} {rules}"
+
+
+_MALAYALAM = re.compile("[ഀ-ൿ]")
+
+# Said right next to the user's words, because tool results are in English and the model
+# otherwise copies them: "ശബ്ദം കുറയ്ക്കുക" was answered with "Volume reduced."
+_REPLY_IN_MALAYALAM = (
+    "The user's latest message is in Malayalam. Every sentence you say must be in Malayalam "
+    "script, including short confirmations after a tool. Tool results are written in English: "
+    "say what they mean in Malayalam, never repeat them in English."
+)
+_REPLY_IN_ENGLISH = "The user's latest message is in English. Reply in English."
+
+
+def spoken_time(moment):
+    """14:27 -> "2:27 PM", the way it is said out loud."""
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
+# (from this hour, the Malayalam word for that part of the day)
+_MALAYALAM_DAY_PARTS = ((0, "രാത്രി"), (4, "പുലർച്ചെ"), (6, "രാവിലെ"), (12, "ഉച്ചയ്ക്ക്"),
+                        (15, "ഉച്ചകഴിഞ്ഞ്"), (16, "വൈകുന്നേരം"), (19, "രാത്രി"))
+
+
+def spoken_time_malayalam(moment):
+    """14:27 -> "ഉച്ചയ്ക്ക് 2:27"."""
+    part = [word for hour, word in _MALAYALAM_DAY_PARTS if moment.hour >= hour][-1]
+    return f"{part} {moment.hour % 12 or 12}:{moment.minute:02d}"
+
+
+def build_time_note(text="", now=None):
+    """The part of the instructions that changes every turn: the date and time (DAS may run
+    for days), and the language to answer in, taken from the script of the user's words.
+
+    The time is given already in the form it should be SAID. Given "14:27", the model read
+    out "14:27", or even "2026-12-03T14:27"."""
     now = now or datetime.now()
-    today = now.strftime("%A, %d %B %Y")
-    clock = f"{now:%H:%M} ({config.TIMEZONE})"
-    return (f"{_BASE_PROMPT} Today's date is {today}, and the time is {clock}. "
-            f"{_FRESHNESS_RULES} {_TOOL_RULES} {_MAIL_RULES} {_WHATSAPP_RULES}")
+    if _MALAYALAM.search(text):
+        language = _REPLY_IN_MALAYALAM
+        example = f'"{spoken_time_malayalam(now)}"'
+    else:
+        language = _REPLY_IN_ENGLISH
+        example = f'"{spoken_time(now)}"'
+    return (f"Today is {now:%A, %d %B %Y}. The local time now is {spoken_time(now)}. Whenever you "
+            f"say a time, say it like {example}: a 12-hour clock, never 24-hour or ISO form, even "
+            f"if a tool result uses it. {language}")

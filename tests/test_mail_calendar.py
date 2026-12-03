@@ -32,6 +32,11 @@ def b64(text):
 
 
 class FakeGmail:
+    my_address = "me.myself@example.com"
+
+    def getProfile(self, **kw):
+        return Req({"emailAddress": self.my_address}, log=self.calls, name="profile", kwargs=kw)
+
     def __init__(self, messages=None):
         self.store = messages or {}         # id -> message dict
         self.calls = []
@@ -157,32 +162,65 @@ def test_google_errors_hide_private_text(gmail, monkeypatch):
 
 
 # ---------- sending mail ----------
+def save_contacts(**contacts):
+    config.CONTACTS_FILE.write_text(json.dumps(contacts), encoding="utf-8")
+
+
 def test_new_email_needs_to_and_subject():
+    save_contacts(priya="priya@example.com")
     with pytest.raises(ToolError):
         mc.prepare_send({"body": "hi", "subject": "s"})
     with pytest.raises(ToolError):
-        mc.prepare_send({"body": "hi", "to": "a@b.com"})
+        mc.prepare_send({"body": "hi", "to": "priya"})
 
 
-def test_recipient_must_be_a_real_address():
-    for bad in ("a@b.com\nBcc: evil@x.com", "not an address @", "a@b"):
+def test_an_address_is_never_accepted_from_the_model(gmail):
+    save_contacts(priya="priya@example.com")
+    for spoken in ("a@b.com", "alphinbas@gmail.com", "priya@example.com", "Priya <priya@example.com>",
+                   "a@b.com\nBcc: evil@x.com", "not an address @", "alphinbas.gmail.com"):
         with pytest.raises(ToolError):
-            mc.resolve_recipient(bad)
+            mc.resolve_recipient(spoken)
 
 
-def test_contact_name_is_resolved(tmp_path):
-    config.CONTACTS_FILE.write_text(json.dumps({"Priya": "priya@example.com", "bad": "nope"}),
-                                    encoding="utf-8")
+@pytest.mark.parametrize("word", ["me", "myself", "Myself", " my  email ", "എനിക്ക്", "എനിക്ക് തന്നെ"])
+def test_myself_is_the_logged_in_gmail_address(gmail, word):
+    assert mc.resolve_recipient(word) == gmail.my_address
+    assert gmail.calls == [("profile", {"userId": "me"})]
+
+
+def test_the_question_and_card_show_the_exact_address(gmail, tmp_path):
+    save_contacts(pavani={"email": "pavani.k@example.com", "phone": "+919876543210"})
+    for to, address in (("Pavani", "pavani.k@example.com"), ("myself", gmail.my_address)):
+        ctx, asked = make_ctx(tmp_path, answer=False)
+        Executor().run_call("send_email", json.dumps({"to": to, "subject": "Hi", "body": "test"}), ctx)
+        question, details = asked[0]
+        assert address in question and f"To: {address}" in details
+
+
+def test_contact_name_is_resolved(capsys):
+    save_contacts(Priya="priya@example.com", bad="nope", pavani={"phone": "+919876543210"})
     assert mc.resolve_recipient("priya") == "priya@example.com"
+    with pytest.raises(ToolError, match="no contact"):
+        mc.resolve_recipient("nobody")
+    with pytest.raises(ToolError, match="has no email address"):       # saved, phone only
+        mc.resolve_recipient("Pavani")
     with pytest.raises(ToolError):
         mc.resolve_recipient("bad")
+
+
+def test_a_contacts_file_with_a_bom_still_works_and_a_broken_one_says_so(capsys):
+    config.CONTACTS_FILE.write_text(json.dumps({"priya": "p@example.com"}), encoding="utf-8-sig")
+    assert mc.resolve_recipient("priya") == "p@example.com"
+    config.CONTACTS_FILE.write_text("{ broken", encoding="utf-8")
     with pytest.raises(ToolError):
-        mc.resolve_recipient("nobody")
+        mc.resolve_recipient("priya")
+    assert "could not be read" in capsys.readouterr().out
 
 
 def test_subject_with_newline_is_refused():
-    with pytest.raises(ToolError):
-        mc.prepare_send({"to": "a@b.com", "subject": "x\nBcc: e@x.com", "body": "hi"})
+    save_contacts(priya="priya@example.com")
+    with pytest.raises(ToolError, match="subject"):
+        mc.prepare_send({"to": "priya", "subject": "x\nBcc: e@x.com", "body": "hi"})
 
 
 def test_message_is_utf8_with_malayalam():
@@ -267,8 +305,9 @@ def test_list_events_formats_and_uses_local_day(calendar):
 
 # ---------- through the executor: approval + untrusted + private ----------
 def test_send_email_asks_and_does_nothing_on_no(gmail, tmp_path):
+    save_contacts(priya="a@b.com")
     ctx, asked = make_ctx(tmp_path, answer=False)
-    out = Executor().run_call("send_email", json.dumps({"to": "a@b.com", "subject": "Hi", "body": "yo"}), ctx)
+    out = Executor().run_call("send_email", json.dumps({"to": "priya", "subject": "Hi", "body": "yo"}), ctx)
     assert out.startswith("The user said no")
     assert not [c for c in gmail.calls if c[0] == "send"]
     question, details = asked[0]
@@ -276,8 +315,9 @@ def test_send_email_asks_and_does_nothing_on_no(gmail, tmp_path):
 
 
 def test_send_email_sends_after_yes(gmail, tmp_path):
+    save_contacts(priya="a@b.com")
     ctx, _ = make_ctx(tmp_path, answer=True)
-    out = Executor().run_call("send_email", json.dumps({"to": "a@b.com", "subject": "Hi", "body": "yo"}), ctx)
+    out = Executor().run_call("send_email", json.dumps({"to": "priya", "subject": "Hi", "body": "yo"}), ctx)
     assert out == "The email was sent." and [c for c in gmail.calls if c[0] == "send"]
 
 
@@ -347,3 +387,27 @@ def test_web_tools_ask_once_mail_was_read(gmail, tmp_path, monkeypatch):
     executor.run_call("read_email", json.dumps({"email_id": "abc123"}), ctx)
     out = executor.run_call("web_search", json.dumps({"query": "x"}), ctx)
     assert asked and "mail or calendar" in asked[0][0] and out.startswith("The user said no")
+
+
+# ---------- "end": null ----------
+def test_the_event_schema_allows_a_null_end():
+    parameters = next(t for t in mc.TOOLS if t.name == "create_event").parameters
+    assert parameters["properties"]["end"]["type"] == ["string", "null"]
+    assert "end" not in parameters["required"]
+
+
+@pytest.mark.parametrize("extra", [{}, {"end": None}, {"end": ""}])
+def test_an_event_without_an_end_lasts_one_hour(calendar, tmp_path, extra):
+    ctx, asked = make_ctx(tmp_path, answer=True)
+    args = {"title": "Dentist", "start": "2026-12-04T15:00", **extra}
+    out = Executor().run_call("create_event", json.dumps(args), ctx)
+    assert out == "The event was created." and "3:00 PM until 4:00 PM" in asked[0][0]
+    assert calendar.calls[-1][1]["body"]["end"]["dateTime"] == "2026-12-04T16:00:00+05:30"
+
+
+def test_null_is_still_refused_where_it_is_not_allowed(calendar, tmp_path):
+    ctx, asked = make_ctx(tmp_path)
+    for args in ({"title": None, "start": "2026-12-04T15:00"}, {"title": "x", "start": None},
+                 {"title": "x", "start": "2026-12-04T15:00", "end": 5}):
+        assert Executor().run_call("create_event", json.dumps(args), ctx).startswith("Error")
+    assert not asked and not calendar.calls

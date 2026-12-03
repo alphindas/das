@@ -43,3 +43,36 @@ class SentenceSplitter:
         rest = clean_for_speech(self.buffer)
         self.buffer = ""
         return rest or None
+
+
+class ThinkFilter:
+    """Removes <think>...</think> from a stream, even when a tag is split between pieces.
+    Some models (Qwen) can write their private thinking into the answer. It must never be
+    spoken, shown or stored. An unclosed block hides everything after it."""
+
+    OPEN, CLOSE = "<think>", "</think>"
+
+    def __init__(self):
+        self._held = ""           # the end of the text, which might be the start of a tag
+        self._thinking = False
+
+    def feed(self, piece):
+        """Returns the part of the text that is safe to use now."""
+        text, visible = self._held + piece, []
+        while True:
+            tag = self.CLOSE if self._thinking else self.OPEN
+            at = text.find(tag)
+            if at < 0:
+                break
+            if not self._thinking:
+                visible.append(text[:at])
+            text, self._thinking = text[at + len(tag):], not self._thinking
+        keep = next((n for n in range(len(tag) - 1, 0, -1) if text.endswith(tag[:n])), 0)
+        if not self._thinking:
+            visible.append(text[:len(text) - keep])
+        self._held = text[len(text) - keep:]
+        return "".join(visible)
+
+    def flush(self):
+        held, self._held = self._held, ""
+        return "" if self._thinking else held

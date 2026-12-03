@@ -55,33 +55,33 @@ class FakeClient:
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
-        message = type("M", (), {"tool_calls": None if item == "none" else [
-            type("C", (), {"function": type("F", (), {"name": item})()})()]})()
+        message = type("M", (), {"content": "Sure.", "tool_calls": None if item == "none" else [
+            type("C", (), {"function": type("F", (), {"name": item, "arguments": "{}"})()})()]})()
         return type("R", (), {"choices": [type("Ch", (), {"message": message})()]})()
 
 
 def test_waits_for_retry_after_then_succeeds():
     client, waits = FakeClient([rate_limit_error(7), "open_app"]), []
-    assert run_evals.first_tool_choice(client, "x", [], sleep=waits.append) == "open_app"
+    assert run_evals.first_tool_choice(client, "check my mail", sleep=waits.append) == "open_app"
     assert waits == [7.5]                                   # the header, plus half a second
 
 
 def test_without_header_waits_grow():
     client, waits = FakeClient([rate_limit_error(), rate_limit_error(), "none"]), []
-    assert run_evals.first_tool_choice(client, "x", [], sleep=waits.append) == "none"
+    assert run_evals.first_tool_choice(client, "check my mail", sleep=waits.append) == "none"
     assert waits == [5.5, 10.5]
 
 
 def test_still_rate_limited_is_not_measured_not_a_miss():
     client = FakeClient([rate_limit_error()] * 10)
     waits = []
-    assert run_evals.first_tool_choice(client, "x", [], sleep=waits.append) == run_evals.NOT_MEASURED
+    assert run_evals.first_tool_choice(client, "check my mail", sleep=waits.append) == run_evals.NOT_MEASURED
     assert client.calls == run_evals.MAX_RATE_RETRIES + 1
 
 
 def test_a_long_retry_after_is_not_waited_for():
     client, waits = FakeClient([rate_limit_error(3 * 3600)]), []
-    assert run_evals.first_tool_choice(client, "x", [], sleep=waits.append) == run_evals.NOT_MEASURED
+    assert run_evals.first_tool_choice(client, "check my mail", sleep=waits.append) == run_evals.NOT_MEASURED
     assert waits == []
 
 
@@ -105,9 +105,9 @@ def test_invalid_only_above_twenty_percent():
 
 
 def test_collect_stops_when_the_quota_is_gone():
-    commands = [{"id": i, "text": "t", "expected": "x"} for i in range(1, 11)]
+    commands = [{"id": i, "text": "check my mail", "expected": "x"} for i in range(1, 11)]
     client = FakeClient([rate_limit_error(3 * 3600)] * 50)
-    results, stopped = run_evals.collect(client, commands, 2, [], pause=0, sleep=lambda s: None)
+    results, stopped = run_evals.collect(client, commands, 2, pause=0, sleep=lambda s: None)
     assert stopped and client.calls == run_evals.GIVE_UP_AFTER_IN_A_ROW
     assert all(g == run_evals.NOT_MEASURED for run in results for g in run)
 
@@ -122,3 +122,14 @@ def test_results_file_name_has_a_time_and_is_never_overwritten(tmp_path, monkeyp
     assert first.name == "results-2026-12-02-140509.json"
     assert second.name == "results-2026-12-02-140509-2.json" and first != second
     assert first.exists() and second.exists()
+
+
+# ---------- the router inside the evals ----------
+def test_a_bad_first_reply_is_escalated_and_counted():
+    client = FakeClient(["send_email", "send_email"])     # the small model has no mail tools
+    info = {}
+    assert run_evals.first_tool_choice(client, "tell Priya hi", sleep=lambda s: None, info=info) == "send_email"
+    assert info["route"] == "small" and info["escalated"] == "needs the tool send_email"
+    assert client.calls == 2
+    report = run_evals.summarize([{"id": 1, "text": "a", "expected": "send_email"}], [["send_email"]], [[info]])
+    assert report["escalations"] == 1 and report["routing"][0]["id"] == 1

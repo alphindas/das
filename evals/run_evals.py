@@ -1,8 +1,10 @@
 """Tool-choice evals:  python -m evals.run_evals  [--runs 3]
 
-For each command in evals/commands.jsonl, ask the real LLM (Groq, the real system prompt
-and the real tool list) which tool it would call first, and compare with the expected one.
-"none" means the right answer is to just talk.
+For each command in evals/commands.jsonl, ask the real LLM which tool it would call first,
+the same way DAS does: the router picks the model, prompt and tool bundle; a bad first reply
+from the small model is escalated to the big one. "none" means the right answer is to just
+talk. Escalations are counted. (No fallback to a third model here: if a model's limit does
+not clear, that command is "not measured".)
 
 IMPORTANT
 - Tools are NEVER run. Only the model's first choice is looked at.
@@ -30,8 +32,9 @@ from pathlib import Path
 from groq import Groq, RateLimitError
 
 from backend import config
-from backend.brain.prompts import build_system_prompt
-from backend.tools.registry import groq_schemas
+from backend.brain import router
+from backend.brain.prompts import build_system_prompt, build_time_note
+from backend.tools.executor import Executor
 
 EVALS_DIR = Path(__file__).resolve().parent
 
@@ -60,22 +63,24 @@ def retry_after_seconds(error):
         return None
 
 
-def first_tool_choice(client, text, schemas, sleep=time.sleep):
-    """The name of the first tool the model calls for this text, "none" if it just talks,
-    NOT_MEASURED if the rate limit did not let the call through, or "error:<Name>"."""
+def ask(client, model, route, text, executor, sleep=time.sleep):
+    """One model, one command. Returns (answer_text, calls), or NOT_MEASURED / "error:<Name>"."""
     rate_waits = 0
     other_failures = 0
     while True:
         try:
             response = client.chat.completions.create(
-                model=config.LLM_MODEL,
-                messages=[{"role": "system", "content": build_system_prompt()},
+                model=model,
+                messages=[{"role": "system", "content": build_system_prompt(route)},
+                          {"role": "system", "content": build_time_note(text)},
                           {"role": "user", "content": text}],
-                tools=schemas, tool_choice="auto", stream=False,
-                max_tokens=1024, temperature=0.6, reasoning_effort="low",
+                tools=executor.schemas(route), tool_choice="auto", stream=False,
+                **router.model_params(model),
             )
-            calls = response.choices[0].message.tool_calls or []
-            return calls[0].function.name if calls else "none"
+            message = response.choices[0].message
+            calls = [{"name": c.function.name, "arguments": c.function.arguments}
+                     for c in message.tool_calls or []]
+            return message.content or "", calls
         except RateLimitError as e:
             wait = retry_after_seconds(e)
             if wait is None:
@@ -86,13 +91,39 @@ def first_tool_choice(client, text, schemas, sleep=time.sleep):
             print(f"  rate limited: waiting {wait:.0f} s", flush=True)
             sleep(wait + 0.5)
         except Exception as e:             # a network blip: try again, then record the error
+            if route == router.SMALL and router.is_bad_tool_call_error(e):
+                return None                # DAS would escalate this
             other_failures += 1
             if other_failures >= 3:
                 return f"error:{type(e).__name__}"
             sleep(2 * other_failures)
 
 
-def summarize(commands, results):
+def first_tool_choice(client, text, executor=None, sleep=time.sleep, info=None):
+    """The name of the first tool DAS would call for this text, "none" if it just talks,
+    NOT_MEASURED if the rate limit did not let the call through, or "error:<Name>".
+    info: a dict that receives the route, model and escalation reason."""
+    executor = executor or Executor()
+    info = {} if info is None else info
+    route, _ = router.pick_route(text)
+    info.update(route=route, escalated=None)
+    while True:
+        model = router.chain(route)[0]
+        info["model"] = model
+        reply = ask(client, model, route, text, executor, sleep)
+        if isinstance(reply, str):
+            return reply
+        problem = "badly formed tool call" if reply is None else (
+            router.check_first_reply(*reply, executor) if route == router.SMALL else None)
+        if problem is None:
+            calls = reply[1]
+            return calls[0]["name"] if calls else "none"
+        info["escalated"] = problem
+        route = router.BIG
+        sleep(PAUSE_SECONDS)
+
+
+def summarize(commands, results, details=None):
     """results[run][command index] = chosen tool (or NOT_MEASURED). Accuracy counts only the
     calls that were measured. Returns the numbers for the report."""
     runs = len(results)
@@ -116,6 +147,9 @@ def summarize(commands, results):
         "accuracy_min": min(scored) if scored else None,
         "accuracy_max": max(scored) if scored else None,
         "per_run": per_run, "misses": misses,
+        "escalations": sum(bool(d.get("escalated")) for run in details or [] for d in run),
+        "routing": [{"run": r + 1, "id": commands[i]["id"], **d}
+                    for r, run in enumerate(details or []) for i, d in enumerate(run) if d],
     }
 
 
@@ -128,7 +162,8 @@ def save_results(report, now=None):
     a number is added."""
     now = now or datetime.now()
     stem = f"results-{now:%Y-%m-%d-%H%M%S}"
-    text = json.dumps({"model": config.LLM_MODEL, **report}, ensure_ascii=False, indent=2)
+    models = {"small": config.MODEL_SMALL, "big": config.MODEL_BIG}
+    text = json.dumps({"models": models, **report}, ensure_ascii=False, indent=2)
     for number in range(1, 100):
         path = EVALS_DIR / (f"{stem}.json" if number == 1 else f"{stem}-{number}.json")
         try:
@@ -140,15 +175,21 @@ def save_results(report, now=None):
     raise RuntimeError("Could not find a free results file name.")
 
 
-def collect(client, commands, runs, schemas, pause=PAUSE_SECONDS, sleep=time.sleep):
+def collect(client, commands, runs, executor=None, pause=PAUSE_SECONDS, sleep=time.sleep, details=None):
     """Ask the model for every command, `runs` times. Stops early when the quota looks used up.
     Returns results (a full grid; calls never made are NOT_MEASURED) and whether it stopped early."""
+    executor = executor or Executor()
     results = [[NOT_MEASURED] * len(commands) for _ in range(runs)]
+    if details is not None:
+        details[:] = [[{} for _ in commands] for _ in range(runs)]
     in_a_row = 0
     for run in range(runs):
         print(f"run {run + 1}/{runs} ...", flush=True)
         for i, c in enumerate(commands):
-            choice = first_tool_choice(client, c["text"], schemas, sleep=sleep)
+            info = {}
+            choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info)
+            if details is not None:
+                details[run][i] = info
             results[run][i] = choice
             in_a_row = in_a_row + 1 if choice == NOT_MEASURED else 0
             if in_a_row >= GIVE_UP_AFTER_IN_A_ROW:
@@ -165,10 +206,11 @@ def main():
     args = parser.parse_args()
 
     commands = load_commands()
-    client = Groq(api_key=config.require_key("GROQ_API_KEY"))
-    results, stopped_early = collect(client, commands, args.runs, groq_schemas())
+    client = Groq(api_key=config.require_key("GROQ_API_KEY"), max_retries=0)
+    details = []
+    results, stopped_early = collect(client, commands, args.runs, details=details)
 
-    report = summarize(commands, results)
+    report = summarize(commands, results, details)
     if stopped_early or is_invalid(report):
         share = report["not_measured_share"]
         print(f"\nINVALID RUN: {report['not_measured']} of {report['calls']} calls ({share:.0%}) were "
@@ -182,6 +224,10 @@ def main():
     if report["not_measured"]:
         print(f"{report['not_measured']} of {report['calls']} calls were rate limited and are "
               "NOT MEASURED (not counted as misses).")
+    print(f"escalations from the small to the big model: {report['escalations']}")
+    for row in report["routing"]:
+        if row.get("escalated"):
+            print(f"  ESCALATED #{row['id']} (run {row['run']}): {row['escalated']}")
     for miss in report["misses"]:
         print(f"  MISS #{miss['id']} {miss['text']!r}: expected {miss['expected']}, got {miss['got']}")
     print("Text-level eval: tools were not run and speech recognition is not tested (that is Phase 9).")

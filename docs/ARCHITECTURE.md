@@ -21,8 +21,9 @@ without a backend.
 | Voice loop | `backend/voice_loop.py` | sleep -> wake -> listen -> speech-to-text -> reply, and the UI states |
 | One reply | `backend/turn.py` | LLM and TTS threads, captions, barge-in, what goes into history |
 | LLM | `backend/brain/agent.py`, `sentences.py` | Streams from Groq, cuts the answer into sentences |
-| Prompt | `backend/brain/prompts.py` | System prompt with today's date, rebuilt every turn |
-| Audio | `backend/audio/` | Mic, silero-vad, wake word, Sarvam STT and TTS, the speaker queue |
+| Router | `backend/brain/router.py` | Which model answers, escalation, rate-limit fallback |
+| Prompt | `backend/brain/prompts.py` | Fixed system prompt (cacheable) plus a note with date, time and reply language |
+| Audio | `backend/audio/` | Mic, silero-vad, wake word, speech-to-text and voice (Sarvam, offline fallback), the speaker queue |
 | UI server | `backend/ui_server.py` | The WebSocket server and its security checks |
 | Tools | `backend/tools/` | `base.py` (what a tool is), `registry.py` (the one list of tools), `executor.py` (runs a call, decides approval), `pc.py`, `web.py` |
 | Approvals | `backend/safety/approve.py` | The confirmation gate and spoken yes/no |
@@ -180,7 +181,8 @@ types and unknown states.
 | `{"type":"approval","id":"...","text":"Send this email to ...?"}` | Ask for a yes. The text should say exactly what will happen. Also send `state: approval` |
 | `{"type":"approval_resolved","id":"...","ok":false}` | The approval is settled; the UI removes the buttons |
 | `{"type":"error","message":"..."}` | Error text. Send `state: error` **first**, because changing to any other state clears the message. Always a **friendly sentence** from `backend/errors.py` ("I've hit today's usage limit, try again later."), never the raw API error; the full error goes to the console |
-| `{"type":"notice","text":"..."}` | A banner under the title bar (for example "Your Google login ends in about 1 day"). Sent to each UI when it connects, only if there is something to say |
+| `{"type":"notice","text":"..."}` | A banner under the title bar (Google login ending, Sarvam credits low, offline voice, Groq limit). Sent on connect if there is something to say, and again after each turn; an empty text removes it |
+| `{"type":"usage","sarvam":{"remaining":412.5,"credits":1000,"stt_seconds_today":80,"tts_chars_today":950},"groq":[{"model":"...","status":"ok"}]}` | Figures for the side panel. `remaining` is an estimate, `null` without a balance. `status`: `ok` or `used up until HH:MM`. Sent on connect and after each turn |
 
 ### UI to backend
 
@@ -411,3 +413,59 @@ npm test                   the JavaScript tests (supervisor, restart policy)
 ```
 Also: tray menu or Settings, "Start with Windows". Or Task Manager, Startup apps. Or by hand:
 `Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name com.das.assistant`
+
+
+## Block 1: router, tokens, offline voice
+
+### One request
+```
+your words -> router.pick_route -> small | big
+   messages = fixed system prompt + short history + date/time note + your words
+   tools    = basic bundle (small) | full bundle (big)
+   model    = first in the chain that has not used up its day
+        small: gpt-oss-20b  -> gpt-oss-120b -> qwen3.8-27b
+        big:   gpt-oss-120b -> gpt-oss-20b  -> qwen3.8-27b
+small route only: hold the first reply -> router.check_first_reply
+   bad (3+ tools, unknown / big-only tool, bad arguments, empty, garbled) -> big route
+```
+Escalation happens only before a tool has run. Rate limits: a **daily** 429 marks the model in
+`data/groq_limits.json` until Groq's retry-after; a short per-minute one is waited out, a longer
+one moves on. When no model is left DAS says it has hit today's limit and the banner shows when
+it resets.
+
+### Logs
+Each turn prints `[DAS] model: ... (route)`. The latency line and `logs/latency.jsonl` also carry
+`route`, `route_reason`, `model`, `models`, `escalated`, `prompt_tokens`, `cached_tokens`,
+`completion_tokens`, `stt_engine`, `tts_engine`.
+
+### Offline voice (`backend/audio/failover.py`)
+```
+speech-to-text: Sarvam saaras  --fails-->  faster-whisper small (English only, CPU)
+voice:          Sarvam bulbul  --fails-->  Piper: ljspeech (English) | IMaSC (Malayalam script)
+```
+
+Each offline recognition logs one line of numbers (length, loudness, language, no_speech, logprob;
+never the words). `DAS_STT_DEBUG=1` keeps refused recordings in `logs/offline_stt/`.
+
+**Who a new email goes to** is decided in code (`mail_calendar.resolve_recipient`): "me" becomes
+the Gmail profile address, a name becomes the `email` saved in `secrets/contacts.json`, and an
+address written by the model is refused.
+
+**Reply language:** the per-turn note names it from the script of the user's words.
+
+**Spoken times:** the same note gives the current time in its spoken 12-hour form. ISO times are
+used only in tool arguments.
+
+**Refused tool call:** if Groq rejects a tool call and no tool has run in this turn, the agent asks
+once more; after a tool has run it never does.
+Set up once: `python -m backend.audio.local_models` (into `backend/models/`, gitignored). A
+network, server, key or rate error keeps DAS offline for 5 minutes; out of credits for 1 hour.
+Offline speech that is not clearly understood is refused, never guessed; a spoken yes/no must be
+clearly English. Without the models, Sarvam errors are shown as before.
+
+### Usage (`backend/observability/usage.py`)
+Audio seconds and characters per day in `data/usage.json`; the estimate uses `DAS_SARVAM_CREDITS`
+and `DAS_SARVAM_CREDITS_DATE`.
+
+Evals (`python -m evals.run_evals`) now go through the router and count escalations.
+

@@ -1,6 +1,8 @@
 """secrets/contacts.json: the ONLY place DAS takes an email address or a phone number from
 when you say a name. The model, web pages and emails can never supply a number.
 
+"email" is optional and so is "phone". "email Pavani" needs an "email" on Pavani's entry.
+
 Each entry is either the old form, a plain email string, or an object:
     {"priya": "priya@example.com",
      "rahul": {"email": "rahul@example.com", "phone": "+919876543210"}}
@@ -26,8 +28,12 @@ def load_contacts():
     """{name (lower case): {"email": str or None, "phone": str or None}}. A missing or broken
     file gives no contacts."""
     try:
-        data = json.loads(config.CONTACTS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        # utf-8-sig: Notepad and PowerShell can put an invisible mark at the start of the file.
+        data = json.loads(config.CONTACTS_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"[DAS] secrets/contacts.json could not be read ({type(e).__name__}); no contacts.")
         return {}
     if not isinstance(data, dict):
         return {}

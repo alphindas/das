@@ -22,6 +22,8 @@ import threading
 import time
 
 from backend import config
+from backend.audio import failover
+from backend.audio.local_stt import OfflineEnglishOnly
 from backend.audio.record import record_command
 from backend.audio.stt import speech_to_text
 from backend.audio.tts import synthesize
@@ -185,6 +187,8 @@ class Turn:
                     clips = synthesize(sentence, self.lang)
                     if self.cancel.is_set():
                         break
+                    for line in failover.health().take_announcements():
+                        self.player.add(line, synthesize(line, QUESTION_LANG))   # said once, first
                     self.player.add(sentence, clips)
                 finally:
                     with self._pending_lock:
@@ -313,7 +317,11 @@ class Turn:
             print(f"{label} no speech detected -> unclear ({audio_note})")
             return "unclear"
         self.timer.count("stt_calls")
-        text, language = speech_to_text(recording[0])
+        try:
+            text, language = speech_to_text(recording[0], short_answer=True)
+        except OfflineEnglishOnly as e:
+            print(f"{label} offline speech-to-text could not understand it ({e}) -> unclear ({audio_note})")
+            return "unclear"
         answer, reason = parse_answer_explained(text)
         print(f"{label} STT heard {text!r} (language {language}) -> {answer}: {reason} "
               f"[recording {len(recording[0]) / config.SAMPLE_RATE:.1f} s; {audio_note}]")
@@ -368,6 +376,9 @@ class Turn:
                 total -= self.timer.waited_between(self.speech_end_at, first_audio)
                 self.timer.set("total", max(0.0, total))
         self.timer.extra["interrupted"] = barge_in
+        self.timer.extra["tts_engine"] = failover.health().engines["tts"]
+        if uses_history:
+            self.timer.extra.update(getattr(self.agent, "last_turn", None) or {})   # model and tokens
         return TurnResult(barge_in, spoken, self._error)
 
     # ---------- messages to the UI ----------

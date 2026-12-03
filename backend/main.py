@@ -83,12 +83,15 @@ def main():
         watch_parent_pipe()
 
     assistant = Assistant()
-    from backend.tools import google_auth
+    if os.getenv("DAS_LLM_MODEL"):
+        print("[DAS] Note: DAS_LLM_MODEL is no longer used. The router picks the model "
+              "(DAS_MODEL_SMALL / DAS_MODEL_BIG in .env).")
     ui = UiServer(
         on_approve=assistant.gate.resolve,
         waiting_approvals=assistant.gate.waiting,
         get_levels=assistant.levels,
-        get_notice=google_auth.login_notice,
+        get_notice=assistant.notices,
+        get_usage=assistant.usage_message,
     )
     assistant.attach_ui(ui)
     ui.on_client_change = lambda count: print(f"[DAS] UI connections: {count}")
@@ -105,7 +108,7 @@ def main():
     print(f"[DAS] UI server on ws://{config.WS_HOST}:{config.WS_PORT}/ws"
           f"{' (dev mode: Vite origin allowed)' if config.DEV else ''}")
 
-    notice = google_auth.login_notice()
+    notice = assistant.notices()
     if notice:
         print(f"[DAS] {notice}")
 

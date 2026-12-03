@@ -8,14 +8,17 @@ import re
 import time
 
 from backend import config
+from backend.audio import failover, local_stt, local_tts
 from backend.audio.player import Player
 from backend.audio.record import MicError, Microphone, SileroVAD, record_command
 from backend.audio.stt import speech_to_text
 from backend.audio.wake import load_wake_model, wait_for_wake_word
+from backend.brain import router
 from backend.brain.agent import Agent
 from backend.errors import console_line, friendly_message
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
+from backend.tools import google_auth
 from backend.tools.executor import Executor
 from backend.turn import Turn
 
@@ -33,6 +36,8 @@ class Assistant:
         self.state = "sleeping"
         self.mic = None
         self.player = None
+        self.limits = router.Limits(config.GROQ_LIMITS_FILE)
+        failover.health().on_change = self.refresh_ui
 
     # ---------- talking to the UI ----------
     def attach_ui(self, ui):
@@ -41,6 +46,28 @@ class Assistant:
     def send(self, message):
         if self.ui is not None:
             self.ui.send(message)
+
+    def notices(self):
+        """Everything worth a banner, as one string ("" = nothing)."""
+        health = failover.health()
+        lines = [google_auth.login_notice()]
+        if health.offline():
+            lines.append("Sarvam credits are out, using offline voice." if health.out_of_credits
+                         else "Using offline voice (Sarvam is not working).")
+        elif health.usage.is_low():
+            lines.append(f"Sarvam credits are low: about Rs {health.usage.remaining():.0f} left (estimate).")
+        lines.append(self.limits.notice())
+        if not (local_stt.is_installed() and local_tts.is_installed()):
+            lines.append("Offline voice is not set up: python -m backend.audio.local_models")
+        return " ".join(line for line in lines if line)
+
+    def usage_message(self):
+        return {"type": "usage", "sarvam": failover.health().usage.summary(), "groq": self.limits.status()}
+
+    def refresh_ui(self):
+        """The banner and the side panel's usage figures."""
+        self.send({"type": "notice", "text": self.notices()})
+        self.send(self.usage_message())
 
     def set_state(self, name):
         self.state = name
@@ -61,7 +88,7 @@ class Assistant:
 
     # ---------- the loop ----------
     def run(self):
-        self.agent = Agent()
+        self.agent = Agent(self.limits)
         self.wake = load_wake_model()
         self.vad = SileroVAD()
         self.mic = Microphone()
@@ -134,8 +161,14 @@ class Assistant:
         self.set_state("thinking")
         timer.start("stt")
         timer.count("stt_calls")
-        text, lang = speech_to_text(audio)
+        try:
+            text, lang = speech_to_text(audio)
+        except local_stt.OfflineEnglishOnly as e:
+            print(f"[DAS] Offline speech-to-text could not understand that ({e}).")
+            self.say_english_only(timer)
+            return False, None
         timer.stop("stt")
+        timer.extra["stt_engine"] = failover.health().engines["stt"]
         for stage in ("wake", "vad", "stt"):
             self.send_latency(timer, stage)
         if not text:
@@ -164,6 +197,7 @@ class Assistant:
         else:
             print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
         timer.finish()
+        self.refresh_ui()
         for stage in ("llm_first_token", "tts_first_audio", "total"):
             self.send_latency(timer, stage)
         if result.error is not None:
@@ -174,6 +208,29 @@ class Assistant:
             # In "wake" mode that audio is the wake word itself, which is not part of the command.
             return True, (self.mic.recent() if config.BARGE_IN == "voice" else None)
         return False, None
+
+    def say_english_only(self, timer):
+        """Offline and not understood: say so once per offline spell, afterwards only show it."""
+        health = failover.health()
+        message = health.english_only_message()
+        if message is None:
+            print(f"[DAS] (already said \"{failover.ENGLISH_ONLY_TEXT}\"; shown on screen only)")
+            self.send({"type": "caption", "who": "das", "text": failover.ENGLISH_ONLY_TEXT,
+                       "lang": "en-IN", "final": True})
+            return
+        turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
+                    self.send, timer, "en-IN", gate=self.gate, executor=self.executor)
+        self.player.start()
+        try:
+            result = turn.run(fixed_reply=message)
+        finally:
+            self.player.close()
+        if result.spoken and not result.barge_in and result.error is None:
+            health.english_only_was_said()
+            print(f"[DAS] {result.spoken}")
+        else:
+            print(f"[DAS] \"{message}\" was not fully spoken; it will be tried again.")
+        self.refresh_ui()
 
     def send_latency(self, timer, stage):
         if stage in timer.values:

@@ -16,6 +16,9 @@ Stages (all in milliseconds):
   approval_wait    (log only) total time the user took to answer approvals: from DAS
                    finishing its question until the answer
 
+Also in the log (when known): route, route_reason, model, models, escalated, prompt_tokens,
+cached_tokens, completion_tokens, stt_engine, tts_engine.
+
 Counts: stt_calls and tts_calls are how many Sarvam requests the turn used; tool_calls
 is how many tools ran.
 """
@@ -93,6 +96,14 @@ class TurnTimer:
         parts.append(f"stt_calls {self.counts['stt_calls']}")
         parts.append(f"tts_calls {self.counts['tts_calls']}")
         parts.append(f"tool_calls {self.counts['tool_calls']}")
+        extra = self.extra
+        if extra.get("model"):
+            parts.append(f"model {'+'.join(extra.get('models') or [extra['model']])}")
+            parts.append(f"tokens: prompt {extra.get('prompt_tokens', 0)} (cached "
+                         f"{extra.get('cached_tokens', 0)}), completion {extra.get('completion_tokens', 0)}")
+        offline = [extra[key] for key in ("stt_engine", "tts_engine") if extra.get(key) not in (None, "sarvam")]
+        if offline:
+            parts.append("offline " + "+".join(offline))
         return "[DAS] latency: " + " | ".join(parts)
 
     def record(self):

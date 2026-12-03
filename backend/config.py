@@ -1,6 +1,7 @@
 """All DAS settings in one place. Values come from .env in the project folder."""
 
 import os
+from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -89,7 +90,42 @@ BACKEND_LOG = LOG_DIR / "backend.log"           # used when DAS starts hidden (D
 LOG_TO_FILE = os.getenv("DAS_LOG_TO_FILE", "") == "1"
 
 # ---------- models ----------
-LLM_MODEL = os.getenv("DAS_LLM_MODEL", "openai/gpt-oss-120b")
+# backend/brain/router.py picks between these. (DAS_LLM_MODEL is no longer used.)
+MODEL_SMALL = os.getenv("DAS_MODEL_SMALL", "openai/gpt-oss-20b")
+MODEL_BIG = os.getenv("DAS_MODEL_BIG", "openai/gpt-oss-120b")
+MODEL_FALLBACK = os.getenv("DAS_MODEL_FALLBACK", "qwen/qwen3.8-27b")     # last: weak Malayalam
+
+# ---------- small state files (gitignored) ----------
+DATA_DIR = PROJECT_DIR / "data"
+GROQ_LIMITS_FILE = DATA_DIR / "groq_limits.json"     # models that used up their day
+SARVAM_USAGE_FILE = DATA_DIR / "usage.json"          # seconds and characters per day
+
+
+# ---------- Sarvam credits (an estimate: Sarvam is not asked for the balance) ----------
+def _number(name, default=None):
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        raise SystemExit(f'[DAS] {name} must be a number, not "{value}".')
+
+
+SARVAM_CREDITS = _number("DAS_SARVAM_CREDITS")                  # rupees, read from the dashboard
+SARVAM_CREDITS_DATE = os.getenv("DAS_SARVAM_CREDITS_DATE", "").strip()   # the day you read it
+if SARVAM_CREDITS_DATE:
+    try:
+        SARVAM_CREDITS_DATE = date.fromisoformat(SARVAM_CREDITS_DATE).isoformat()
+    except ValueError:
+        raise SystemExit("[DAS] DAS_SARVAM_CREDITS_DATE must look like 2026-12-03.")
+SARVAM_STT_PRICE = _number("DAS_SARVAM_STT_PRICE", 30.0)        # rupees per hour of audio
+SARVAM_TTS_PRICE = _number("DAS_SARVAM_TTS_PRICE", 30.0)        # rupees per 10,000 characters
+
+# ---------- offline voice (used when Sarvam fails) ----------
+MODELS_DIR = PROJECT_DIR / "backend" / "models"                 # gitignored
+PIPER_ML_SPEAKER = int(_number("DAS_PIPER_ML_SPEAKER", 1))      # IMaSC voice: speaker 0 to 7
+STT_DEBUG = os.getenv("DAS_STT_DEBUG", "") == "1"   # keep refused offline recordings in logs/
 TTS_SPEAKER = os.getenv("DAS_TTS_SPEAKER", "shubh")
 
 
