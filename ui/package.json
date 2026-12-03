@@ -9,7 +9,12 @@
     "dev": "electron-vite dev",
     "demo": "electron-vite dev -- --demo",
     "build": "electron-vite build",
-    "start": "electron-vite build && electron ."
+    "start": "electron-vite build && electron .",
+    "launch": "electron .",
+    "test": "node --test tests/",
+    "autostart:on": "node scripts/autostart.mjs on",
+    "autostart:off": "node scripts/autostart.mjs off",
+    "autostart:status": "node scripts/autostart.mjs status"
   },
   "devDependencies": {
     "@fontsource/noto-sans-malayalam": "^5.3.0",

@@ -509,3 +509,86 @@ that is not in `contacts.json`, attachments. Evals: 3 new commands (ids 35-37); 
 - Alternative kept for later: the desktop app, once there is a launch that can be verified (for
   example starting the app's real `.exe` and checking the process exists).
 
+
+## Start at login: hidden backend, tray, self-healing (2026-12-02)
+
+**What:** DAS starts when Alphin logs in to Windows, with no terminal. The Electron app starts the
+Python backend itself as a hidden child process, restarts it if it crashes, stops it on Quit,
+shows the error orb when it is down, and sits in the tray (Sleeping) until the tray icon is
+clicked. The microphone now recovers by itself after sleep and when the default mic changes.
+Details: `docs/ARCHITECTURE.md` ("Running at login"). Files: `ui/src/main/backend.js`,
+`ui/src/main/restart-policy.js`, `ui/src/main/index.js`, `backend/main.py`,
+`backend/audio/record.py`, `backend/audio/devices.py`, `backend/observability/console_log.py`.
+
+**Decisions**
+
+- **Electron owns the backend** (it runs `D:\das\.venv\Scripts\python.exe -m backend.main` with no
+  console window, `DAS_DEV=0`). Alternatives: Task Scheduler or a startup shortcut for Python
+  (two things to start, nothing to show the error orb or a Quit item), a Windows service (cannot
+  use the microphone in the user session). One app that starts at login keeps the tray, the status
+  and Quit in one place. It only does this in a production run: not `npm run dev`, not `--demo`.
+- **A life line instead of pid files.** Electron keeps the child's stdin open and never writes to it.
+  When the pipe closes (Quit, or Electron crashed or was killed) the backend sees end-of-input and
+  shuts down cleanly. So a DAS can never be left running unseen holding the microphone and the port.
+  Quit closes the pipe first (the backend removes its token file), then force-kills with
+  `taskkill /T /F` after 5 s.
+- **Exit codes are a contract** (`backend/main.py`): `3` = the port is taken, another DAS is
+  running: the UI simply uses that one and nothing is restarted; `4` = cannot start (`.env` or an
+  API key missing): the tray shows the reason and nothing is restarted, because restarting cannot
+  fix a missing file; anything else = crash.
+- **Restart policy** (`restart-policy.js`): pauses of 2, 4, 8, 16, then 30 s, so about four tries in
+  the first minute. After 8 quick crashes in a row it stops and waits for "Restart DAS" in the tray
+  (and tries once more after the PC wakes up). A backend that ran for a minute counts as healthy and
+  resets the count. Alternative: restart forever every 30 s (hides a broken install).
+- **Start with Windows is not turned on silently.** It is the existing login item, now started with
+  `--hidden` (tray only, no window). Alphin turns it on with `npm run autostart:on` (or the Settings /
+  tray toggle) and off with `npm run autostart:off`. It runs `electron.exe` with the `ui` folder; there
+  is **no installer yet** (electron-builder would add a large dependency and code signing questions),
+  so the project must stay at `D:\das` with its `.venv`. Follow-up if wanted: package an installer.
+- **The window opens from the tray icon.** "Pop up when DAS wakes" is a saved setting, **off by
+  default**; it uses `showInactive` (no focus steal) and hides the window again when DAS sleeps,
+  unless Alphin opened it himself.
+- **Logs:** with `DAS_LOG_TO_FILE=1` (set by Electron) everything the backend prints goes to
+  `logs/backend.log`, which rotates at 256 KB and keeps 2 older files (under 1 MB in total). It is
+  exactly what would have gone to the console, so the same privacy rules hold (no mail, calendar or
+  WhatsApp text; private turns print "(reply hidden)"). Electron keeps only the last 30 lines in
+  memory to explain a crash, and writes start/exit lines (plus the last lines of a crash) to
+  `logs/supervisor.log`.
+- **Microphone recovery** (`Microphone` in `record.py`), only while DAS waits for the wake word, when
+  no speaker is open: (1) a stream that delivers nothing is reopened once, quietly, before any error;
+  (2) a gap of 10 s or more between reads means the laptop was asleep: reopen; (3) a check every 15 s
+  asks a fresh helper process which microphone is the default now, and reopens the stream when that
+  changed (headphones plugged in or out). A helper process is needed because PortAudio makes its
+  device list once and never updates it; reopening also rebuilds that list. If the microphone is not
+  ready right after login, the backend retries every 3 s instead of crashing. The UI reconnects at
+  once when Windows resumes (`powerMonitor`); the tray has **Restart DAS** as the manual fallback.
+- **Only one DAS:** the existing exclusive port bind (the backend) plus Electron's single-instance
+  lock. A second launch just shows the first window, and Windows starting DAS at login does not pop
+  up a window that is already running.
+
+**Found by running the real thing:** the first version read the life line with
+`sys.stdin.buffer.read()` in a thread. When the backend then exited with code 3 (port taken), Python
+died with a fatal error at shutdown (the thread held the reader's lock), so Electron saw a crash and
+would have restarted a backend that can never start. Fixed with a raw `os.read`, and a regression
+test (`test_exiting_with_a_code_while_the_life_line_is_open_keeps_the_exit_code`).
+
+**Not verified on the real PC (cannot be done here):** the tray menu and balloon, the real login at
+Windows start, a real sleep/resume, plugging headphones in, and the pop-up on wake. Those are
+covered by unit tests with fakes only (supervisor with a fake Python, microphone with a fake sound
+card). A DAS was already running during development, so a full second backend was not started;
+the supervisor was checked against the real `python.exe` on the "port taken" path (exit code 3).
+
+### Fix: login entry quoted the app path twice (2026-12-02)
+
+**Found by a real restart:** Windows showed "Unable to find Electron app at C:\WINDOWS\System32\"D:\das\ui"".
+The Run value was `"...\electron.exe" "\"D:\das\ui\"" --hidden`. Our code wrapped the folder in quotes and
+Electron's `setLoginItemSettings` quoted it again, so the path reached Electron with literal quote marks
+and was resolved against System32 (the working directory at login).
+
+**Fix:** `ui/src/main/login-item.js` builds the entry from plain, absolute values with no quote marks of
+our own; Electron adds the quotes. The supervisor's `projectDir`, Python path and log path are made
+absolute too (nothing depends on the working directory). Tests (`ui/tests/login-item.test.mjs`) check the
+exact registered command line, including a path with a space, and that the double-quote form is caught.
+`npm run autostart:status` now reads the real Run value from the registry, prints it, and reports
+PROBLEM if it contains `\"`. Unit tests could not catch this before because they never looked at what
+Electron writes; the registry check does.

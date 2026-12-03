@@ -8,6 +8,7 @@ used mail or calendar).
 RATE_LIMIT_TEXT = "I've hit today's usage limit, try again later."
 KEY_TEXT = "One of my API keys was rejected. Details are in the console."
 OFFLINE_TEXT = "I can't reach the internet right now."
+MIC_TEXT = "I can't use the microphone. Check that it is connected."
 GENERIC_TEXT = "Something went wrong. Details are in the console."
 
 
@@ -26,6 +27,8 @@ def friendly_message(error):
         return RATE_LIMIT_TEXT
     if status in (401, 403) or name in ("AuthenticationError", "PermissionDeniedError"):
         return KEY_TEXT
+    if name in ("PortAudioError", "MicError"):
+        return MIC_TEXT
     if name in ("APIConnectionError", "APITimeoutError", "ConnectionError", "Timeout",
                 "ConnectTimeout", "ReadTimeout", "TimeoutError", "ConnectionResetError"):
         return OFFLINE_TEXT

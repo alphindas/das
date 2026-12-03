@@ -1,12 +1,25 @@
 // Electron main process: the window, the tray icon, desktop settings,
 // and the few things the UI is not allowed to do by itself.
 
-import { app, BrowserWindow, Menu, Tray, ipcMain, net, protocol, session } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  ipcMain,
+  net,
+  powerMonitor,
+  protocol,
+  session,
+  shell
+} from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { readBackendToken } from './token'
+import { readBackendToken, tokenFilePath } from './token'
 import { createDasIcon } from './icon'
+import { BackendProcess } from './backend'
+import { loginItemFor } from './login-item'
 
 // The built UI is served from app://das instead of file://.
 // That gives it its own Origin, which the backend can check. A web page cannot
@@ -20,10 +33,22 @@ const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 let mainWindow = null
 let tray = null
 let isQuitting = false
+let backend = null // the Python backend we start and watch (production only)
+let backendStatus = { state: 'stopped', message: '' }
+let backendStopped = false // set once the backend has been stopped during quit
+let poppedByWake = false // the window was opened by "Hey DAS", so hide it again afterwards
+
+// Opened by Windows at login: stay in the tray, no window.
+const startHidden = process.argv.includes('--hidden')
+// Production = a built app, not `npm run dev` and not demo. Only then do we start the backend.
+const runBackend = !DEV_URL && !process.argv.includes('--demo') && !process.argv.includes('--no-backend')
+// Always absolute: at login the working directory is System32.
+const PROJECT_DIR = resolve(process.env.DAS_PROJECT_DIR || resolve(app.getAppPath(), '..'))
 
 // demo is never saved: you must ask for it each time (--demo flag or a toggle).
 let demoMode = process.argv.includes('--demo')
 let alwaysOnTop = false
+let showOnWake = false // pop the window up when DAS wakes (a setting, off by default)
 
 // Must run before the app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -40,6 +65,7 @@ function loadSavedSettings() {
   try {
     const saved = JSON.parse(readFileSync(settingsPath(), 'utf8'))
     alwaysOnTop = saved.alwaysOnTop === true
+    showOnWake = saved.showOnWake === true
   } catch {
     // First run, or a damaged file: keep the defaults.
   }
@@ -48,7 +74,7 @@ function loadSavedSettings() {
 function saveSettings() {
   try {
     mkdirSync(app.getPath('userData'), { recursive: true })
-    writeFileSync(settingsPath(), JSON.stringify({ alwaysOnTop }, null, 2))
+    writeFileSync(settingsPath(), JSON.stringify({ alwaysOnTop, showOnWake }, null, 2))
   } catch (error) {
     console.error('Could not save settings:', error.message)
   }
@@ -56,13 +82,15 @@ function saveSettings() {
 
 // ---------- start with Windows ----------
 
-// What Windows should run at login. When the app is not packaged into an .exe,
-// that is electron.exe plus the path to this ui folder (quoted, for spaces).
+// What Windows should run at login: electron.exe, this ui folder, and "--hidden" (tray only, no
+// window). Plain absolute values, NO quote marks of our own: Electron adds the quotes itself
+// (see login-item.js).
 function loginItem() {
-  return {
-    path: process.execPath,
-    args: app.isPackaged ? [] : [`"${app.getAppPath()}"`]
-  }
+  return loginItemFor({
+    execPath: process.execPath,
+    appPath: app.getAppPath(),
+    isPackaged: app.isPackaged
+  })
 }
 
 // At login there is no dev server, so a built copy of the UI must exist.
@@ -74,6 +102,7 @@ function getSettings() {
   return {
     demo: demoMode,
     alwaysOnTop,
+    showOnWake,
     autoStart: app.getLoginItemSettings(loginItem()).openAtLogin,
     autoStartAvailable: autoStartAvailable()
   }
@@ -88,6 +117,9 @@ function changeSetting(key, value) {
   } else if (key === 'alwaysOnTop') {
     alwaysOnTop = on
     mainWindow?.setAlwaysOnTop(on)
+    saveSettings()
+  } else if (key === 'showOnWake') {
+    showOnWake = on
     saveSettings()
   } else if (key === 'autoStart') {
     if (on && !autoStartAvailable()) return
@@ -104,6 +136,7 @@ function changeSetting(key, value) {
 
 function showWindow() {
   if (!mainWindow) return
+  poppedByWake = false // the user asked for it: keep it open
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
@@ -134,11 +167,15 @@ function createWindow() {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      backgroundThrottling: false // keep reconnecting and listening while the window is hidden
     }
   })
 
-  mainWindow.once('ready-to-show', () => mainWindow.show())
+  // Started by Windows at login (--hidden): wait in the tray. Click the tray icon to open.
+  mainWindow.once('ready-to-show', () => {
+    if (!startHidden) mainWindow.show()
+  })
 
   // The close button hides DAS to the tray. "Quit" in the tray really exits.
   mainWindow.on('close', (event) => {
@@ -164,10 +201,27 @@ function createWindow() {
 
 // ---------- tray ----------
 
+const STATUS_LABELS = {
+  starting: 'Starting…',
+  running: 'Running',
+  waiting: 'Stopped, restarting…',
+  failed: 'Stopped (see message)',
+  config: "Can't start (see message)",
+  external: 'Using the DAS that is already running',
+  stopped: 'Not running'
+}
+
 function refreshTrayMenu() {
   if (!tray) return
   const menu = Menu.buildFromTemplate([
     { label: mainWindow?.isVisible() ? 'Hide DAS' : 'Show DAS', click: toggleWindow },
+    ...(runBackend
+      ? [
+          { label: `Backend: ${STATUS_LABELS[backendStatus.state] ?? backendStatus.state}`, enabled: false },
+          { label: 'Restart DAS', click: () => backend?.restart() },
+        ]
+      : []),
+    { type: 'separator' },
     {
       label: 'Demo mode',
       type: 'checkbox',
@@ -180,10 +234,26 @@ function refreshTrayMenu() {
       checked: alwaysOnTop,
       click: (item) => changeSetting('alwaysOnTop', item.checked)
     },
+    {
+      label: 'Pop up when DAS wakes',
+      type: 'checkbox',
+      checked: showOnWake,
+      click: (item) => changeSetting('showOnWake', item.checked)
+    },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings(loginItem()).openAtLogin,
+      enabled: autoStartAvailable(),
+      click: (item) => changeSetting('autoStart', item.checked)
+    },
+    { label: 'Open log folder', click: () => shell.openPath(join(PROJECT_DIR, 'logs')) },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])
   tray.setContextMenu(menu)
+  const detail = backendStatus.message ? ` - ${backendStatus.message}` : ''
+  tray.setToolTip(runBackend ? `DAS: ${STATUS_LABELS[backendStatus.state] ?? ''}${detail}`.slice(0, 120) : 'DAS')
 }
 
 function createTray() {
@@ -191,6 +261,24 @@ function createTray() {
   tray.setToolTip('DAS')
   tray.on('click', toggleWindow)
   refreshTrayMenu()
+}
+
+// ---------- the Python backend ----------
+
+function onBackendStatus(status) {
+  backendStatus = status
+  refreshTrayMenu()
+  mainWindow?.webContents.send('backend:status', status)
+  // Say it clearly when DAS cannot start: a tray balloon (Windows shows it near the clock).
+  if (status.state === 'config' || status.state === 'failed') {
+    tray?.displayBalloon({ iconType: 'error', title: "DAS can't start", content: status.message.slice(0, 250) })
+  }
+}
+
+function startBackend() {
+  if (!runBackend) return
+  backend = new BackendProcess({ projectDir: PROJECT_DIR, onStatus: onBackendStatus })
+  backend.start()
 }
 
 // ---------- serving the built UI ----------
@@ -219,6 +307,17 @@ function isFromOurUi(event) {
   return frameUrl === allowed || frameUrl.startsWith(`${allowed}/`)
 }
 
+function onOrbState(state) {
+  if (!mainWindow) return
+  if (showOnWake && (state === 'waking' || state === 'listening') && !mainWindow.isVisible()) {
+    mainWindow.showInactive() // shows it without taking the keyboard from what you are typing
+    poppedByWake = true
+  } else if (state === 'sleeping' && poppedByWake) {
+    poppedByWake = false
+    mainWindow.hide()
+  }
+}
+
 function registerIpc() {
   ipcMain.on('window:minimize', (event) => {
     if (isFromOurUi(event)) mainWindow?.minimize()
@@ -231,15 +330,56 @@ function registerIpc() {
     if (isFromOurUi(event)) changeSetting(key, value)
   })
   ipcMain.handle('backend:token', (event) => (isFromOurUi(event) ? readBackendToken() : null))
+  ipcMain.handle('backend:status', (event) => (isFromOurUi(event) ? backendStatus : null))
+  // The page tells us the orb state (real mode only), so "Hey DAS" can pop the window up.
+  ipcMain.on('app:orb-state', (event, state) => {
+    if (isFromOurUi(event)) onOrbState(state)
+  })
 }
 
 // ---------- startup ----------
 
-// Only one DAS at a time. A second launch just shows the first window.
-if (!app.requestSingleInstanceLock()) {
+// "npm run autostart:on|off|status" starts us with --autostart=<mode>: change the Windows
+// login item, write what happened to a file the npm script prints, and quit. No window.
+function autostartCommand(mode) {
+  app.whenReady().then(() => {
+    app.setAppUserModelId('com.das.assistant') // the name of the entry Windows keeps
+    let result
+    if (mode === 'on' && !autoStartAvailable()) {
+      result = 'NOT CHANGED: there is no built UI yet. Run "npm run build" first.'
+    } else {
+      if (mode === 'on' || mode === 'off') {
+        app.setLoginItemSettings({ ...loginItem(), openAtLogin: mode === 'on' })
+      }
+      const item = loginItem()
+      const on = app.getLoginItemSettings(item).openAtLogin
+      result = `Start with Windows is ${on ? 'ON' : 'OFF'}.` +
+        (on ? `
+Windows will run: "${item.path}" ${item.args.join(' ')}` : '')
+    }
+    try {
+      const file = join(dirname(tokenFilePath()), 'autostart-result.txt')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, result)
+    } catch {
+      // the npm script then says it could not read the result
+    }
+    app.quit()
+  })
+}
+
+const autostartArg = process.argv.find((arg) => arg.startsWith('--autostart='))
+
+if (autostartArg) {
+  autostartCommand(autostartArg.split('=')[1])
+} else if (!app.requestSingleInstanceLock()) {
+  // Only one DAS at a time. A second launch just shows the first window.
   app.quit()
 } else {
-  app.on('second-instance', showWindow)
+  // Windows starting us at login (--hidden) while DAS is already running must not pop it up.
+  app.on('second-instance', (_event, argv) => {
+    if (!argv.includes('--hidden')) showWindow()
+  })
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.das.assistant')
@@ -254,9 +394,23 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc()
     createWindow()
     createTray()
+    startBackend()
+
+    // After the PC wakes up: the page reconnects at once, and a backend that had given up
+    // gets a fresh start. (The microphone heals itself inside the backend.)
+    powerMonitor.on('resume', () => {
+      mainWindow?.webContents.send('power:resume')
+      backend?.retryIfGaveUp()
+    })
   })
 
-  app.on('before-quit', () => {
+  // Quit (tray): stop the backend first (it removes its token file), then really exit.
+  app.on('before-quit', (event) => {
     isQuitting = true
+    if (backend && !backendStopped) {
+      event.preventDefault()
+      backendStopped = true
+      backend.stop().finally(() => app.quit())
+    }
   })
 }

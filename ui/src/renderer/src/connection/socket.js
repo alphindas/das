@@ -96,6 +96,21 @@ export function createSocketSource({ getToken, onMessage, onStatus }) {
       socket.send(JSON.stringify(message))
       return true
     },
+    // The PC woke up: drop the old connection (it may be dead) and connect again now.
+    reconnect() {
+      if (stopped) return
+      clearTimeout(retryTimer)
+      clearTimeout(authTimer)
+      retryDelay = 1000
+      const old = socket
+      socket = null
+      authenticated = false
+      if (old) {
+        old.onclose = null // do not schedule a second retry for the one we are closing
+        old.close()
+      }
+      connect()
+    },
     stop() {
       stopped = true
       clearTimeout(retryTimer)

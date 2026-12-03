@@ -28,17 +28,23 @@ def wait_for_wake_word(model, mic):
     model.reset()   # forget the old audio, so the last wake word can't trigger again
     mic.flush()     # skip what the mic heard while DAS was busy or speaking
     debug = WakeDebug() if config.WAKE_DEBUG else None
-    while True:
-        frame = mic.read()
-        began = time.perf_counter()
-        scores = model.predict(frame)
-        took_ms = (time.perf_counter() - began) * 1000
-        score = max(scores.values())
-        if debug:
-            debug.add(score)
-        if score >= config.WAKE_THRESHOLD:
-            print("[DAS] Awake!")
-            return took_ms
+    # While waiting, no speaker is open, so the mic may heal itself (after sleep, or when the
+    # default microphone changes). See Microphone in record.py.
+    mic.enter_idle()
+    try:
+        while True:
+            frame = mic.read()
+            began = time.perf_counter()
+            scores = model.predict(frame)
+            took_ms = (time.perf_counter() - began) * 1000
+            score = max(scores.values())
+            if debug:
+                debug.add(score)
+            if score >= config.WAKE_THRESHOLD:
+                print("[DAS] Awake!")
+                return took_ms
+    finally:
+        mic.leave_idle()
 
 
 class WakeDebug:

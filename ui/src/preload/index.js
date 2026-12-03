@@ -15,5 +15,23 @@ contextBridge.exposeInMainWorld('das', {
     return () => ipcRenderer.removeListener('settings:changed', listener)
   },
 
-  getBackendToken: () => ipcRenderer.invoke('backend:token')
+  getBackendToken: () => ipcRenderer.invoke('backend:token'),
+
+  // The Python backend, started and watched by the main process.
+  getBackendStatus: () => ipcRenderer.invoke('backend:status'),
+  onBackendStatus: (callback) => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('backend:status', listener)
+    return () => ipcRenderer.removeListener('backend:status', listener)
+  },
+
+  // The PC woke up from sleep.
+  onResume: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('power:resume', listener)
+    return () => ipcRenderer.removeListener('power:resume', listener)
+  },
+
+  // Tell the main process the orb state, so it can pop the window up when DAS wakes.
+  reportOrbState: (state) => ipcRenderer.send('app:orb-state', state)
 })

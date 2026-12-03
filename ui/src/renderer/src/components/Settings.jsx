@@ -50,10 +50,16 @@ export default function Settings({ settings, onClose }) {
           />
           <Toggle label="Always on top" checked={settings.alwaysOnTop} onChange={set('alwaysOnTop')} />
           <Toggle
+            label="Pop up when DAS wakes"
+            hint="Shows the window without taking the keyboard, then hides it again."
+            checked={settings.showOnWake}
+            onChange={set('showOnWake')}
+          />
+          <Toggle
             label="Start with Windows"
             hint={
               settings.autoStartAvailable
-                ? 'Starts the last built version.'
+                ? 'Starts DAS in the tray when you log in to Windows.'
                 : 'Run "npm run build" once to enable this.'
             }
             checked={settings.autoStart}

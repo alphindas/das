@@ -85,6 +85,8 @@ TIMEZONE = _timezone_name()
 # ---------- logs ----------
 LOG_DIR = PROJECT_DIR / "logs"
 LATENCY_LOG = LOG_DIR / "latency.jsonl"
+BACKEND_LOG = LOG_DIR / "backend.log"           # used when DAS starts hidden (DAS_LOG_TO_FILE=1)
+LOG_TO_FILE = os.getenv("DAS_LOG_TO_FILE", "") == "1"
 
 # ---------- models ----------
 LLM_MODEL = os.getenv("DAS_LLM_MODEL", "openai/gpt-oss-120b")

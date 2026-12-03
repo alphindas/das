@@ -29,6 +29,8 @@ export default function App() {
   const [status, setStatus] = useState('offline')
   const [demoPaused, setDemoPaused] = useState(false)
   const [openPanel, setOpenPanel] = useState(null) // null, 'activity' or 'settings'
+  // The Python backend, started and watched by the Electron main process (production only).
+  const [backend, setBackend] = useState({ state: 'stopped', message: '' })
 
   const sourceRef = useRef(null) // the demo or the real connection
   const answeredRef = useRef(new Set()) // approval ids already answered
@@ -42,6 +44,14 @@ export default function App() {
   }, [])
 
   const demo = settings?.demo
+
+  useEffect(() => {
+    window.das.getBackendStatus().then((status) => status && setBackend(status))
+    return window.das.onBackendStatus(setBackend)
+  }, [])
+
+  // The PC woke up: reconnect now instead of waiting for the next retry.
+  useEffect(() => window.das.onResume(() => sourceRef.current?.reconnect?.()), [])
 
   // Start either the demo or the real connection, never both.
   useEffect(() => {
@@ -130,10 +140,26 @@ export default function App() {
     if (!sent) dispatch({ type: 'disconnected' })
   }, [])
 
-  const stateInfo = STATES[stateIndex(ui.orbState)]
+  // Backend crashed, cannot start, or keeps failing: show the error orb with the reason, even
+  // though there is no connection to tell us. (When it is running again its own state takes over.)
+  const backendDown =
+    !demo && status !== 'online' && ['waiting', 'failed', 'config'].includes(backend.state)
+  const orbState = backendDown ? 'error' : ui.orbState
+  const errorMessage = backendDown ? backend.message : ui.errorMessage
+
+  // Tell the main process the orb state, so "Pop up when DAS wakes" can show the window.
+  useEffect(() => {
+    if (!demo && status === 'online') window.das.reportOrbState(ui.orbState)
+  }, [demo, status, ui.orbState])
+
+  const stateInfo = STATES[stateIndex(orbState)]
   const waiting = ui.approvals.filter((a) => a.status === 'pending' || a.status === 'sending')
 
   let note = STATUS_NOTES[status] ?? ''
+  if (status !== 'online' && status !== 'demo') {
+    if (backend.state === 'starting') note = 'DAS is starting…'
+    else if (backend.state === 'external') note = 'Using the DAS that is already running.'
+  }
   if (status === 'demo') {
     note = demoPaused ? 'Demo paused · Space resumes · 1–8 jump' : 'Demo · 1–8 jump · Space pauses'
   }
@@ -143,7 +169,7 @@ export default function App() {
   }
 
   return (
-    <div className="app" data-state={ui.orbState} style={{ '--accent': stateInfo.color }}>
+    <div className="app" data-state={orbState} style={{ '--accent': stateInfo.color }}>
       <TitleBar
         demo={Boolean(demo)}
         openPanel={openPanel}
@@ -155,8 +181,8 @@ export default function App() {
       <main className="stage">
         <div className="orb-area">
           <div className="halo" />
-          <Orb state={ui.orbState} liveRef={liveRef} />
-          <ToolIcon tool={ui.tool} visible={ui.orbState === 'tool'} />
+          <Orb state={orbState} liveRef={liveRef} />
+          <ToolIcon tool={ui.tool} visible={orbState === 'tool'} />
         </div>
 
         <div className="status">
@@ -165,7 +191,7 @@ export default function App() {
         </div>
 
         <ApprovalBar waiting={waiting} onAnswer={answerApproval} />
-        <Captions history={ui.history} errorMessage={ui.errorMessage} />
+        <Captions history={ui.history} errorMessage={errorMessage} />
       </main>
 
       {openPanel === 'activity' && (

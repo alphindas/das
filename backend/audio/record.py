@@ -7,6 +7,8 @@ so no audio is lost while switching from one to the other.
 import hashlib
 import os
 import queue
+import threading
+import time
 from collections import deque
 
 import numpy as np
@@ -15,6 +17,7 @@ import requests
 import sounddevice as sd
 
 from backend import config
+from backend.audio import devices
 
 FRAME_SECONDS = config.FRAME / config.SAMPLE_RATE
 QUEUE_FRAMES = int(15 / FRAME_SECONDS)        # keep at most ~15 s of unread audio
@@ -26,12 +29,108 @@ class MicError(RuntimeError):
     """The microphone stopped delivering audio."""
 
 
+RESUME_GAP_SECONDS = 10      # idle and no mic read for this long: the PC was asleep
+DEVICE_CHECK_SECONDS = 15    # how often to ask "is the default microphone still the same?"
+
+
 class Microphone:
-    def __init__(self):
+    """One input stream that stays open. It also heals itself, so DAS keeps working all day:
+
+    - while DAS waits for the wake word ("idle") a stream that delivers nothing is reopened
+      quietly, once, before anyone sees an error;
+    - a long gap between reads while idle means the laptop was asleep: the stream is reopened;
+    - a background check notices when the DEFAULT microphone changed (headphones plugged in)
+      and the stream is reopened on the new one, but only while idle, never mid-sentence.
+    Reopening also makes PortAudio forget its old device list (see audio/devices.py).
+    """
+
+    def __init__(self, probe=None, refresh=None, clock=time.time):
         self._frames = queue.Queue(maxsize=QUEUE_FRAMES)
         self._preroll = deque(maxlen=PREROLL_FRAMES)
         self._stream = None
         self.level = 0.0     # loudness 0..1 of the last frame, for the UI
+        self._probe = probe or devices.default_input_name
+        self._refresh = refresh or devices.refresh_portaudio
+        self._clock = clock
+        self.idle = False                       # True only while waiting for the wake word
+        self._last_read = clock()
+        self._device_changed = threading.Event()
+        self._watcher = None
+        self._stop_watch = threading.Event()
+        self._last_note = {}                    # line -> when it was last printed
+
+    # ----- self-healing -----
+    def enter_idle(self):
+        """DAS is waiting for the wake word: no speaker is open, so a reopen is safe now."""
+        self.idle = True
+        self._last_read = self._clock()
+
+    def leave_idle(self):
+        self.idle = False
+
+    def _note(self, text):
+        """Print a line, but not the same line again within 60 s (a missing mic would repeat)."""
+        now = self._clock()
+        if text not in self._last_note or now - self._last_note[text] > 60:
+            print(f"[DAS] {text}")
+            self._last_note[text] = now
+
+    def reopen(self, reason):
+        """Close the stream, refresh PortAudio's device list, open the stream again. Returns True
+        if it worked. Never raises: the caller decides what a failure means."""
+        self._note(f"Reopening the microphone ({reason}).")
+        try:
+            self.stop()
+        except Exception:
+            pass                                # the old device may already be gone
+        try:
+            self._refresh()
+            self.start()
+        except Exception as e:
+            self._note(f"Could not reopen the microphone: {type(e).__name__}")
+            return False
+        self.flush()                            # audio from before the change is useless
+        self._last_read = self._clock()
+        return True
+
+    def _heal_before_read(self):
+        """Idle only. Called before every read."""
+        now = self._clock()
+        gap = now - self._last_read
+        self._last_read = now
+        if gap > RESUME_GAP_SECONDS:
+            self.reopen("the computer was asleep")
+            self._device_changed.clear()
+        elif self._device_changed.is_set():
+            self._device_changed.clear()
+            self.reopen("the default microphone changed")
+
+    def watch_devices(self):
+        """Start the background check for a changed default microphone (once)."""
+        if self._watcher is not None:
+            return
+        self._watcher = threading.Thread(target=self._watch, name="mic-watch", daemon=True)
+        self._watcher.start()
+
+    def _watch(self):
+        known = None        # the default mic name as the helper saw it LAST time. Only helper
+        #                     answers are compared with each other, never with our own stream's name.
+        while not self._stop_watch.is_set():
+            known = self._check_once(known)
+            if self._stop_watch.wait(DEVICE_CHECK_SECONDS):      # a sleep that stop_watching() can cut short
+                break
+
+    def _check_once(self, known):
+        """Ask which microphone is the default now. Returns the name to remember."""
+        name = self._probe()
+        if name is None:
+            return known                        # no answer this time: keep what we knew
+        if known is not None and name != known:
+            self._device_changed.set()
+        return name
+
+    def stop_watching(self):
+        self._stop_watch.set()
 
     def start(self):
         self._stream = sd.InputStream(
@@ -49,11 +148,14 @@ class Microphone:
             stream.close()
 
     def restart(self):
+        """Used by the voice loop after a MicError. Raises if the microphone cannot be opened."""
         try:
             self.stop()
         except sd.PortAudioError:
             pass  # the old device may already be gone
+        self._refresh()      # the speaker is closed here, so PortAudio may rebuild its device list
         self.start()
+        self.flush()
 
     def _on_audio(self, indata, frame_count, time_info, status):
         """Runs on sounddevice's own thread every 80 ms, so it must be quick."""
@@ -72,10 +174,19 @@ class Microphone:
 
     def read(self, timeout=2.0):
         """Wait for the next 80 ms frame (1280 int16 samples)."""
+        if self.idle:
+            self._heal_before_read()
         try:
             frame = self._frames.get(timeout=timeout)
         except queue.Empty:
-            raise MicError("No audio from the microphone.") from None
+            frame = None
+        if frame is None and self.idle and self.reopen("no audio for a while"):
+            try:
+                frame = self._frames.get(timeout=timeout)       # one more try on the fresh stream
+            except queue.Empty:
+                frame = None
+        if frame is None:
+            raise MicError("No audio from the microphone.")
         self._preroll.append(frame)
         return frame
 

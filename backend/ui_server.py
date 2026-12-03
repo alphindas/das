@@ -33,6 +33,10 @@ def default_token_path():
     return Path(base) / "DAS" / "ws_token"
 
 
+class PortInUseError(RuntimeError):
+    """Another program (usually another DAS) already owns the UI port."""
+
+
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
                  dev=None, token_path=None, host=None, port=None, get_notice=None):
@@ -94,7 +98,7 @@ class UiServer:
             sock.bind((self.host, self.port))
         except OSError as e:
             sock.close()
-            raise RuntimeError(
+            raise PortInUseError(
                 f"Port {self.port} is already in use ({e}). Is another DAS running? "
                 "Close it and start again."
             ) from None

@@ -20,6 +20,7 @@ from backend.tools.executor import Executor
 from backend.turn import Turn
 
 ERROR_SHOW_SECONDS = 2.0     # how long the orb stays in the error state
+MIC_RETRY_SECONDS = 3        # when the microphone cannot be opened (start-up, unplugged)
 WAKING_SECONDS = 0.3         # lets the "waking" flash play; the mic keeps buffering meanwhile
 TEST_PHRASE = "test approval"
 
@@ -65,7 +66,8 @@ class Assistant:
         self.vad = SileroVAD()
         self.mic = Microphone()
         self.player = Player()
-        self.mic.start()        # the speaker is opened per reply, see Player.start()
+        self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
+        self.mic.watch_devices()
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 
         barged_in = False
@@ -91,6 +93,22 @@ class Assistant:
             self.player.stop()
             self.player.close()
             self.mic.stop()
+
+    def open_microphone_when_ready(self):
+        """Open the mic. Right after Windows login the audio system may not be ready yet, so
+        do not crash: show the error orb and try again every few seconds."""
+        while True:
+            try:
+                self.mic.start()
+                return
+            except Exception as e:
+                print(f"[DAS] The microphone is not ready ({type(e).__name__}); trying again.")
+                self.show_error(e)
+                time.sleep(MIC_RETRY_SECONDS)
+                try:
+                    self.mic._refresh()           # forget the old device list
+                except Exception:
+                    pass
 
     def one_round(self, barged_in, preroll):
         """One wake -> listen -> answer round. Returns (barged_in, preroll) for the next one."""

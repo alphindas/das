@@ -338,3 +338,76 @@ voice -> LLM -> list_emails / read_email / list_events   (read, untrusted, priva
   `ctx.private` is set, so mail text cannot be leaked through a query or URL without a "yes".
 - Files: `backend/tools/mail_calendar.py`, `backend/tools/google_auth.py`,
   `tests/test_mail_calendar.py` (fake Google, no network).
+
+
+## Running at login (hidden backend, tray, self-healing)
+
+```
+Windows login
+   |  Run key "com.das.assistant":  electron.exe "D:\das\ui" --hidden
+   v
+Electron main (ui/src/main/index.js)                 tray: Show/Hide, Backend status, Restart DAS,
+   |  starts, watches, stops                          Demo, Always on top, Pop up on wake,
+   v                                                  Start with Windows, Open log folder, Quit
+BackendProcess (ui/src/main/backend.js)
+   |  spawn  D:\das\.venv\Scripts\python.exe -m backend.main
+   |         windowsHide, DAS_DEV=0, DAS_LOG_TO_FILE=1, DAS_PARENT_PIPE=1, stdin = life line
+   v
+Python backend (backend/main.py)  --WebSocket 127.0.0.1:8765-->  the window (hidden until clicked)
+```
+
+**Only in production:** the backend is started only when the app is built and run without `--demo`
+and `--no-backend` (so not under `npm run dev`).
+
+### Life line
+Electron keeps the backend's stdin open and never writes to it. `backend/main.py`
+(`watch_parent_pipe`, when `DAS_PARENT_PIPE=1`) reads it with a raw `os.read`. When it ends (Quit, or
+Electron died), the backend stops like Ctrl+C, and leaves anyway after 8 s if cleanup hangs. A raw
+read is required: a thread blocked in `sys.stdin.buffer.read()` crashes Python at exit.
+
+### Exit codes (`backend/main.py`, read by `restart-policy.js`)
+| Code | Meaning | Electron does |
+|---|---|---|
+| 0 | stopped normally | nothing |
+| 3 | port 8765 taken: another DAS runs | state `external`: use that one, no restart |
+| 4 | cannot start: `.env` / key missing (message `[DAS] Cannot start: ...`) | state `config`: tray balloon with the reason, no restart |
+| other | crash | state `waiting`: restart after 2, 4, 8, 16, 30 s; after 8 quick crashes state `failed` |
+
+### Status the UI gets (`backend:status`)
+`starting`, `running` (the "[DAS] Ready" line was seen), `waiting`, `failed`, `config`, `external`,
+`stopped`. The window shows the **error orb** with the message for `waiting`, `failed` and `config`
+while there is no connection. When the backend is back, its own states take over.
+
+### Logs (`logs/`, gitignored)
+- `backend.log`: all backend output, with timestamps. 256 KB, 2 backups. Same privacy rules as the console.
+- `supervisor.log`: Electron's notes (start, exit code, last lines of a crash). Cut at 100 KB.
+
+### The microphone heals itself (`Microphone` in `backend/audio/record.py`)
+While DAS waits for the wake word (`enter_idle`/`leave_idle` in `wait_for_wake_word`; no speaker is
+open then):
+1. no audio for 2 s: reopen once, quietly; only a second failure is a `MicError` (error orb);
+2. 10 s or more between reads: the PC slept, reopen;
+3. a thread asks `devices.default_input_name()` (a fresh helper process, no console window) every
+   15 s; a different answer than last time means the default microphone changed: reopen.
+
+Reopening calls `devices.refresh_portaudio()` first, because PortAudio otherwise keeps the old device
+list. Repeated identical messages are printed at most once a minute. After a `MicError` the voice
+loop reopens the same way. At start-up, if the mic cannot be opened (audio not ready after login),
+the backend retries every 3 s.
+
+### Windows resume
+`powerMonitor` `resume` tells the page to reconnect at once (`reconnect()` in `socket.js`) and gives a
+backend that had given up a fresh start.
+
+### Commands
+```
+cd D:\das\ui
+npm run build              build the UI (and main process) into ui\out
+npm run autostart:on       start DAS (hidden, in the tray) when you log in to Windows
+npm run autostart:status   say whether it is on, and what Windows will run
+npm run autostart:off      turn it off again
+npm run launch             start DAS now, like at login, without logging out (quit the old one first)
+npm test                   the JavaScript tests (supervisor, restart policy)
+```
+Also: tray menu or Settings, "Start with Windows". Or Task Manager, Startup apps. Or by hand:
+`Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name com.das.assistant`
