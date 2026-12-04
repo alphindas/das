@@ -193,6 +193,7 @@ types and unknown states.
 | `{"type":"approve","id":"...","ok":true}` | The button the user pressed |
 | `{"type":"text","text":"...","speak":false}` | A typed request (see "Block 2b, group A") |
 | `{"type":"choose","id":"...","value":"morning"}` | A choice button. Only a value that was offered counts |
+| `{"type":"wifi_on"}` | The tray item "Turn Wi-Fi on" |
 | `{"type":"settings","values":{...}}` | **Not sent by the UI yet.** The backend accepts and ignores it. Reserved for wake sensitivity, voice, language and mic |
 
 ### Approvals and the dev test
@@ -544,3 +545,13 @@ and text never reach the model.
 ### Which voice
 Each sentence is spoken with the voice for its own script. A sentence mostly in another script
 (Hindi, Arabic...) is shown, not spoken.
+
+## Block 2b, group B: settings, files, screen
+
+- `tools/windows_settings.py`: `windows_setting`, `power`. "wifi on" is caught in
+  `voice_loop.respond` before any model call.
+- `tools/find_file.py`: a level-by-level `os.scandir` walk with a time and entry limit; hidden,
+  system, linked and code folders are skipped. `recall()` lets `open_path` take a found name.
+- `tools/screen.py`: pick the front window (not DAS's) -> blocklist -> UI Automation text ->
+  OCR of that window if there is little -> security-code check.
+

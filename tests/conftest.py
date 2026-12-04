@@ -106,3 +106,52 @@ def call(clock):
         return executor.run_call(name, json.dumps(args or {}), ctx), asked, ctx
 
     return run
+
+
+class FakeWindows:
+    """Stands in for the radios, brightness, dark mode, lock and sleep."""
+
+    def __init__(self):
+        self.radios = {"wifi": True, "bluetooth": True}
+        self.brightness = 60
+        self.dark = False
+        self.cable = False
+        self.done = []               # everything that would have changed the PC
+
+    def set_radio(self, name, on):
+        self.radios[name] = on
+        self.done.append((name, on))
+
+    def powershell(self, script):
+        import re
+        from types import SimpleNamespace
+
+        found = re.search(r"Brightness=(\d+)", script)
+        if found:
+            self.brightness = int(found.group(1))
+            self.done.append(("brightness", self.brightness))
+        return SimpleNamespace(returncode=0, stdout=f"{self.brightness}\n", stderr="")
+
+    def put_dark_mode(self, on):
+        self.dark = on
+        self.done.append(("dark_mode", on))
+
+
+@pytest.fixture(autouse=True)
+def windows(monkeypatch):
+    """Tests never switch a radio off, lock the PC, put it to sleep or open Settings."""
+    import os
+
+    from backend.tools import windows_settings as ws
+
+    fake = FakeWindows()
+    monkeypatch.setattr(ws, "set_radio", fake.set_radio)
+    monkeypatch.setattr(ws, "radio_is_on", lambda name: fake.radios[name])
+    monkeypatch.setattr(ws, "cable_is_connected", lambda: fake.cable)
+    monkeypatch.setattr(ws, "_powershell", fake.powershell)
+    monkeypatch.setattr(ws, "dark_mode_is_on", lambda: fake.dark)
+    monkeypatch.setattr(ws, "put_dark_mode", fake.put_dark_mode)
+    monkeypatch.setattr(ws, "lock_pc", lambda: fake.done.append(("lock", True)))
+    monkeypatch.setattr(ws, "sleep_pc", lambda: fake.done.append(("sleep", True)))
+    monkeypatch.setattr(os, "startfile", lambda target: fake.done.append(("open", str(target))), raising=False)
+    return fake

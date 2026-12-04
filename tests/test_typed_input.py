@@ -328,6 +328,13 @@ def test_a_malayalam_word_in_english_letters_gets_its_meaning(text, word, script
     assert script in note and "Answer in English" in note
 
 
+@pytest.mark.parametrize("text", ["What does kollam mean?", "What is the meaning of Kollam?"])
+def test_kollam_is_both_good_and_the_city(text):
+    note = meaning_note(text)
+    assert "കൊള്ളാം means: nice, good" in note and "കൊല്ലം is Kollam, a city in Kerala" in note
+    assert "Say both" in note
+
+
 def test_other_words_and_other_questions():
     assert "may be a Malayalam word" in meaning_note("What does poocha mean?")
     for text in ("What does that mean?", "What does നന്ദി mean?", "What do you mean by that?",

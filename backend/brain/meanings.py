@@ -14,7 +14,7 @@ WORDS = {
     ("sheri", "shari", "seri"): ("ശരി", "okay, all right, correct"),
     ("venda",): ("വേണ്ട", "no need, I don't want it"),
     ("venam",): ("വേണം", "I want it, it is needed"),
-    ("kollam",): ("കൊള്ളാം", "nice, good (Kollam, കൊല്ലം, is also a city; കൊല്ലം also means a year)"),
+    ("kollam",): ("കൊള്ളാം", "nice, good"),
     ("illa",): ("ഇല്ല", "no, not there"),
     ("athe",): ("അതെ", "yes"),
     ("entha", "enthaa"): ("എന്താ", "what"),
@@ -24,6 +24,11 @@ WORDS = {
     ("sugamano", "sukhamano"): ("സുഖമാണോ", "are you doing well?"),
     ("pinne",): ("പിന്നെ", "then, later"),
     ("vegam",): ("വേഗം", "quickly"),
+}
+
+# One English spelling, a second Malayalam word: both are said.
+SECOND_WORDS = {
+    "kollam": ("കൊല്ലം", "Kollam, a city in Kerala (the same word also means a year)"),
 }
 
 _ASKS = re.compile(
@@ -50,6 +55,11 @@ def meaning_note(text):
         return ""
     for spellings, (malayalam, meaning) in WORDS.items():
         if word in spellings:
+            if word in SECOND_WORDS:
+                other, other_meaning = SECOND_WORDS[word]
+                return (f'"{word}" in English letters can be two Malayalam words. {malayalam} means: '
+                        f"{meaning}. {other} is {other_meaning}. Say both, {malayalam} first. Answer "
+                        "in English; only the words themselves are in Malayalam script.")
             return (f'"{word}" here is the Malayalam word {malayalam} written in English letters. It '
                     f"means: {meaning}. Give that meaning first. Answer in English; only the word "
                     "itself is in Malayalam script.")

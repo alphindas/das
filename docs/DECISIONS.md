@@ -1099,3 +1099,46 @@ en-IN and wrote "Nandi" / "nandhi".
 - #57 "How many cents is 2 acres?": expected `convert`, got `web_search` (small model). A real
   miss, not yet fixed.
 
+## Block 2b, group B: Windows settings, find_file, screen (2026-12-04)
+
+**State:** built, unit tests pass (everything that changes the PC is faked). **Voice test passed**
+(Alphin, all 7 steps, plus the group A re-checks: rate date spoken, "nandi" = thank you). No eval
+(Alphin: one combined eval at the end of 2b), tokens not measured.
+
+**Decided (from the approved plan)**
+- `windows_setting` (Wi-Fi and Bluetooth by WinRT radios, brightness by WMI, dark mode by
+  registry) and `power` (lock, sleep). None needs admin. Do Not Disturb has no public API: DAS
+  only opens the Settings page.
+- Wi-Fi off, Bluetooth off, lock and sleep always ask. The sleep question names the next alarm,
+  timer or reminder within 24 hours; the Wi-Fi question says if a cable keeps DAS online.
+- "wifi on" works without the model (a fixed list of phrases) and from the tray menu. After
+  turning Wi-Fi off DAS says its own last line and does not call the model again.
+- `find_file`: names only, Desktop / Documents / Downloads / Pictures / Music / Videos (asked
+  from Windows) plus `DAS_ALLOWED_FOLDERS`; five newest to the model, three spoken.
+- `read_screen`: UI Automation text first, Windows OCR if under 200 characters (English only; no
+  vision model on the account). One window; DAS's own is skipped. Password and sign-in windows
+  are refused. Private and untrusted.
+
+**Chosen while building (Alphin can change)**
+- The search stops after 3 s or **200,000** entries, not the planned 50,000: this PC has about
+  49,000 files plus folders there. A full walk took 0.4 s warm, 2.4-3 s cold.
+- "Open the second one": the last results' paths are kept in memory and `open_path` accepts one
+  of those file names (the history has no tool results, so the model never has the path).
+- File names are also **private** (kept out of console and log), not only untrusted.
+- A window with a **password box** is refused entirely, and screen text that looks like a
+  security code is not read.
+- Sleep starts 6 s after the yes, so the reply can be heard.
+- Packages: pywinrt (`winrt-*`, MIT) and `uiautomation` (Apache 2.0).
+- Schemas: basic 25 -> 29 (9,758 characters), full 30 -> 34 (12,467).
+
+**Known limits**
+- Typed or spoken "wifi on" offline needs the offline speech model installed (spoken only).
+- A follow-up after reading the screen cannot see the text again; DAS reads the window anew.
+- Brightness does not work on external monitors.
+
+**After the voice test (unit tests only, no live calls)**
+- Eval miss "How many cents is 2 acres?" -> `web_search`: `convert`'s description now says
+  "never by web search" and that cent and acre are land (1 cent = 1/100 acre). Not proven on the
+  model yet: the combined eval will show it.
+- "kollam" now gives both words: കൊള്ളാം (nice, good) and കൊല്ലം (the city; also a year).
+

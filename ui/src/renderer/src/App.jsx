@@ -54,6 +54,7 @@ export default function App() {
 
   // The PC woke up: reconnect now instead of waiting for the next retry.
   useEffect(() => window.das.onResume(() => sourceRef.current?.reconnect?.()), [])
+  useEffect(() => window.das.onWifiOn(() => sourceRef.current?.send({ type: 'wifi_on' })), [])
 
   // Start either the demo or the real connection, never both.
   useEffect(() => {

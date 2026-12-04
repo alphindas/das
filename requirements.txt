@@ -20,3 +20,12 @@ faster-whisper==1.2.1
 piper-tts==1.8.0
 psutil==7.2.2
 pycaw==20260927
+winrt-runtime==4.2.1
+winrt-Windows.Devices.Radios==4!10.0.28000.2957
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.Globalization==4!10.0.28000.2957
+winrt-Windows.Graphics.Imaging==4!10.0.28000.2957
+winrt-Windows.Media.Ocr==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957
+uiautomation==2.0.29

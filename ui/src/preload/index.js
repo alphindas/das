@@ -32,6 +32,13 @@ contextBridge.exposeInMainWorld('das', {
     return () => ipcRenderer.removeListener('input:focus', listener)
   },
 
+  // Tray: "Turn Wi-Fi on". The page passes it to the backend.
+  onWifiOn: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('wifi:on', listener)
+    return () => ipcRenderer.removeListener('wifi:on', listener)
+  },
+
   // The PC woke up from sleep.
   onResume: (callback) => {
     const listener = () => callback()

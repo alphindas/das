@@ -96,6 +96,7 @@ def main():
         get_alerts=assistant.alert_messages,
         on_text=assistant.typed_input,
         on_choose=assistant.gate.choose,
+        on_wifi_on=assistant.wifi_on_from_tray,
     )
     assistant.attach_ui(ui)
     ui.on_client_change = lambda count: print(f"[DAS] UI connections: {count}")

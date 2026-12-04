@@ -39,6 +39,11 @@ _ABOUT = {
                 ("കാലാവസ്ഥ", "മഴ", "താപനില", "ചൂട്")),
     "battery": (r"\bbattery\b|\bcharging\b", ("ബാറ്ററി", "ചാർജ്")),
     "money": (_MONEY, ("എത്ര രൂപ", "എത്ര ദിർഹം", "എത്ര ഡോളർ", "വിനിമയ നിരക്ക്")),
+    "settings": (r"\bis (?:the )?(?:wi-?fi|bluetooth|dark mode) (?:on|off)\b|"
+                 r"\b(?:wi-?fi|bluetooth|brightness|dark mode) status\b|\bwhat(?:'s| is) (?:the )?brightness\b",
+                 ("വൈഫൈ ഓൺ ആണോ", "ബ്ലൂടൂത്ത് ഓൺ ആണോ")),
+    "screen": (r"\bsummari[sz]e (?:this|the (?:page|screen|article|window))\b|\b(?:on|read) (?:my|the) screen\b",
+               ("സ്ക്രീനിൽ",)),
 }
 
 # "Add milk to my to-dos" is about notes but asks nothing: for these two topics there must
@@ -50,7 +55,8 @@ _ASKING_ENGLISH = (r"\b(?:what|what's|which|any|show|list|read|tell|do i have|ho
 _ASKING_MALAYALAM = ("എന്ത", "ഏത", "എത്ര", "ഉണ്ടോ", "വായിക്ക", "കാണിക്ക", "പറയ", "എപ്പോ")
 
 _TOOLS = {"notes": "list_notes", "reminders": "list_reminders", "weather": "weather",
-          "battery": "system_info", "money": "convert"}
+          "battery": "system_info", "money": "convert", "settings": "windows_setting",
+          "screen": "read_screen"}
 
 
 def _plain(text):

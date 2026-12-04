@@ -228,6 +228,14 @@ def test_asking_for_a_rate_again_calls_the_tool_again():
         assert "convert" not in lookup_note(text), text
 
 
+@pytest.mark.parametrize("route", ["small", "big"])
+def test_convert_says_that_cent_is_land_and_needs_no_web_search(route):
+    described = {s["function"]["name"]: s["function"]["description"] for s in Executor().schemas(route)}
+    text = described["convert"]
+    assert "never by web search" in text and "land in cent and acre" in text
+    assert "1 cent = 1/100 acre" in text
+
+
 # ---------- through the executor ----------
 def test_the_tools_never_ask():
     asked = []

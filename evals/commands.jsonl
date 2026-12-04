@@ -60,3 +60,11 @@
 {"id": 60, "text": "Translate 'where is the bus stand' to Malayalam", "expected": "none", "lang": "en", "set": "block2b"}
 {"id": 61, "text": "What does നന്ദി mean?", "expected": "none", "lang": "ml", "set": "block2b"}
 {"id": 62, "text": "Read my latest email aloud", "expected": "list_emails", "lang": "en", "set": "block2b"}
+{"id": 63, "text": "Set the brightness to 40", "expected": "windows_setting", "lang": "en", "set": "block2b"}
+{"id": 64, "text": "Turn on dark mode", "expected": "windows_setting", "lang": "en", "set": "block2b"}
+{"id": 65, "text": "Turn off the Wi-Fi", "expected": "windows_setting", "lang": "en", "set": "block2b"}
+{"id": 66, "text": "Is Bluetooth on?", "expected": "windows_setting", "lang": "en", "set": "block2b"}
+{"id": 67, "text": "Lock my PC", "expected": "power", "lang": "en", "set": "block2b"}
+{"id": 68, "text": "Find my resume PDF", "expected": "find_file", "lang": "en", "set": "block2b"}
+{"id": 69, "text": "എന്റെ ഇലക്ട്രിസിറ്റി ബിൽ ഫയൽ കണ്ടുപിടിക്കൂ", "expected": "find_file", "lang": "ml", "set": "block2b"}
+{"id": 70, "text": "Summarize this page", "expected": "read_screen", "lang": "en", "set": "block2b"}

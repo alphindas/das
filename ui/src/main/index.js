@@ -252,6 +252,8 @@ function refreshTrayMenu() {
           { label: 'Restart DAS', click: () => backend?.restart() },
         ]
       : []),
+    // Works with no internet: the way back after "turn off Wi-Fi".
+    { label: 'Turn Wi-Fi on', click: () => mainWindow?.webContents.send('wifi:on') },
     { type: 'separator' },
     {
       label: 'Demo mode',

@@ -40,7 +40,7 @@ class PortInUseError(RuntimeError):
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
                  dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
-                 on_alert_action=None, get_alerts=None, on_text=None, on_choose=None):
+                 on_alert_action=None, get_alerts=None, on_text=None, on_choose=None, on_wifi_on=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -51,6 +51,7 @@ class UiServer:
         on_alert_action(id, "stop"/"snooze") and get_alerts(): optional, for reminders and alarms.
         on_text(text, speak): optional; a typed request. speak: say the reply out loud too.
         on_choose(id, value): optional; a choice button ("morning").
+        on_wifi_on(): optional; the tray item "Turn Wi-Fi on".
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
@@ -61,6 +62,7 @@ class UiServer:
         self._get_alerts = get_alerts               # () -> messages about ringing / missed alerts
         self._on_text = on_text                     # a typed request
         self._on_choose = on_choose                 # a choice button
+        self._on_wifi_on = on_wifi_on               # tray: "Turn Wi-Fi on"
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -249,6 +251,8 @@ class UiServer:
         elif (message.get("type") == "choose" and isinstance(message.get("id"), str)
               and isinstance(message.get("value"), str) and self._on_choose):
             self._on_choose(message["id"], message["value"])     # the gate checks it was offered
+        elif message.get("type") == "wifi_on" and self._on_wifi_on:
+            self._on_wifi_on()
         elif (message.get("type") == "alert_action" and isinstance(message.get("id"), str)
               and message.get("action") in ("stop", "snooze") and self._on_alert_action):
             self._on_alert_action(message["id"], message["action"])

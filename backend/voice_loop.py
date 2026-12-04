@@ -22,7 +22,7 @@ from backend.errors import console_line, friendly_message
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
 from backend.scheduler import Scheduler
-from backend.tools import google_auth
+from backend.tools import google_auth, windows_settings
 from backend.tools.executor import Executor
 from backend.turn import Turn
 
@@ -119,6 +119,30 @@ class Assistant:
             print("[DAS] Too many typed requests are waiting; this one was dropped.")
             return
         self.typed_event.set()
+
+    def turn_wifi_on(self):
+        """Needs no internet and no model. Returns True if it worked."""
+        try:
+            windows_settings.set_radio("wifi", True)
+        except Exception as e:
+            print(f"[DAS] Could not turn Wi-Fi on ({type(e).__name__}).")
+            return False
+        print("[DAS] Wi-Fi turned on.")
+        return True
+
+    def wifi_on_from_tray(self):
+        """Called on the UI server's thread, so the work goes to another one."""
+        threading.Thread(target=self.turn_wifi_on, daemon=True).start()
+
+    def answer_wifi_on(self, lang, silent):
+        """"Wi-Fi on", spoken or typed: handled here, because the model may be unreachable."""
+        lang = "ml-IN" if lang == "ml-IN" else "en-IN"
+        ok = self.turn_wifi_on()
+        line = (windows_settings.WIFI_ON_LINE if ok else windows_settings.WIFI_ON_FAILED)[lang]
+        if silent:
+            self.send({"type": "caption", "who": "das", "text": line, "lang": lang, "final": True})
+            return False, None
+        return self.say(line, lang).barge_in, None
 
     def set_state(self, name):
         self.state = name
@@ -264,6 +288,8 @@ class Assistant:
 
     def respond(self, timer, text, lang, speech_end_at, typed=False, silent=False):
         """Answer one request. Returns (barged_in, preroll)."""
+        if windows_settings.is_wifi_on_request(text):
+            return self.answer_wifi_on(lang, silent)
         # A silent typed reply leaves the "you missed..." notice for the next spoken one.
         if self.scheduler.missed() and not silent:
             if self.tell_missed(lang):                 # you interrupted: listen again

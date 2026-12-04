@@ -296,8 +296,10 @@ TOOLS = [
     ),
     Tool(
         name="convert", group="calc", risk="read", icon="pc", func=convert, wants_ctx=True,
-        description=("Convert units or money. Units in English (km, miles, kg, cent, acre, sq ft, "
-                     "celsius...); currencies as 3-letter codes (INR, AED, USD)."),
+        # "How many cents is 2 acres?" was searched on the web: say that cent is land here.
+        description=("Convert units or money, never by web search. Units in English (km, kg, celsius, "
+                     "sq ft; land in cent and acre, 1 cent = 1/100 acre); currencies as 3-letter "
+                     "codes (INR, AED, USD)."),
         parameters={"type": "object", "properties": {
             "value": {"type": ["number", "string"], "maxLength": 60},
             "from_unit": {"type": "string", "maxLength": 40},

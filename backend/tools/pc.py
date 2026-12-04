@@ -9,6 +9,7 @@ from pathlib import Path
 
 from backend import config
 from backend.audio import system_volume
+from backend.tools import find_file
 from backend.tools.base import Tool, ToolError
 
 # ---------- apps: a fixed allow-list ----------
@@ -243,5 +244,7 @@ TOOLS = [
         parameters={"type": "object", "properties": {
             "path": {"type": "string", "maxLength": 500}}, "required": ["path"]},
         describe=lambda a: f"Open {a['path']}",
+        # "open the second one": a file name from the last search becomes its full path
+        prepare=lambda a: {"path": find_file.recall(a["path"]) or a["path"]},
     ),
 ]
