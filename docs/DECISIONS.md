@@ -1159,3 +1159,7 @@ was built. Block 2b is groups A and B.
 the daily limit of `openai/gpt-oss-20b`, 3 of 70 measured. No score, nothing saved, no other
 model used. So group B's eight commands and the "cents" fix have never been measured. To run it:
 `python -m evals.run_evals --runs 1` (without `--runs 1` it runs three times).
+
+**Eval command #23** "What is two plus two?" now expects `calculate`, not no tool (Alphin): the
+rule since group A is to call it for any arithmetic. Scores from before are not comparable on
+this one command. The combined eval is planned for 2026-12-05 in the morning.

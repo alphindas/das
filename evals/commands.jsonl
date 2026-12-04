@@ -20,7 +20,7 @@
 {"id": 20, "text": "ഇൻസ്റ്റാഗ്രാം തുറക്കൂ", "expected": "open_site", "lang": "ml"}
 {"id": 21, "text": "Hello, how are you?", "expected": "none", "lang": "en"}
 {"id": 22, "text": "ഒരു തമാശ പറയൂ", "expected": "none", "lang": "ml"}
-{"id": 23, "text": "What is two plus two?", "expected": "none", "lang": "en"}
+{"id": 23, "text": "What is two plus two?", "expected": "calculate", "lang": "en"}
 {"id": 24, "text": "ഗുഡ് മോർണിംഗ്", "expected": "none", "lang": "ml"}
 {"id": 25, "text": "Do I have any new emails?", "expected": "list_emails", "lang": "en"}
 {"id": 26, "text": "Check my unread mail from today", "expected": "list_emails", "lang": "en"}
