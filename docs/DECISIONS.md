@@ -1142,3 +1142,20 @@ en-IN and wrote "Nandi" / "nandhi".
   model yet: the combined eval will show it.
 - "kollam" now gives both words: കൊള്ളാം (nice, good) and കൊല്ലം (the city; also a year).
 
+## Block 2b ends with A and B; group C deferred (2026-12-04)
+
+**Decided (Alphin):** group C (notification announcements, routines) is deferred. Nothing of it
+was built. Block 2b is groups A and B.
+
+**Notification spike result (for when it is picked up again)**
+- The official `UserNotificationListener` works for the `.venv` Python: access allowed, existing
+  and new notifications readable (app name and text).
+- No instant "new notification" event ("Element not found"), so DAS would have to poll.
+- A poll used about 70 ms of the process's CPU and took about 2.8 s to answer.
+- Not checked: what real WhatsApp and Gmail-in-Chrome notifications look like.
+- The three extra `winrt` packages installed for the spike were uninstalled; `pip check` is clean.
+
+**Combined 2b eval: not done yet.** Tried once (1 run, 70 commands): it stopped at command #4 on
+the daily limit of `openai/gpt-oss-20b`, 3 of 70 measured. No score, nothing saved, no other
+model used. So group B's eight commands and the "cents" fix have never been measured. To run it:
+`python -m evals.run_evals --runs 1` (without `--runs 1` it runs three times).
