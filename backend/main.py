@@ -92,6 +92,8 @@ def main():
         get_levels=assistant.levels,
         get_notice=assistant.notices,
         get_usage=assistant.usage_message,
+        on_alert_action=assistant.alert_action,
+        get_alerts=assistant.alert_messages,
     )
     assistant.attach_ui(ui)
     ui.on_client_change = lambda count: print(f"[DAS] UI connections: {count}")
@@ -105,24 +107,29 @@ def main():
     except RuntimeError as e:
         print(f"[DAS] {e}")
         sys.exit(1)
-    print(f"[DAS] UI server on ws://{config.WS_HOST}:{config.WS_PORT}/ws"
-          f"{' (dev mode: Vite origin allowed)' if config.DEV else ''}")
-
-    notice = assistant.notices()
-    if notice:
-        print(f"[DAS] {notice}")
-
     try:
+        print(f"[DAS] UI server on ws://{config.WS_HOST}:{config.WS_PORT}/ws"
+              f"{' (dev mode: Vite origin allowed)' if config.DEV else ''}")
+        notice = assistant.notices()
+        if notice:
+            print(f"[DAS] {notice}")
         assistant.run()
     finally:
         ui.stop()      # also deletes the token file
 
 
-if __name__ == "__main__":
+def run():
     try:
         main()
-    except (SystemExit, KeyboardInterrupt):
+    except SystemExit:
         raise
+    except KeyboardInterrupt:
+        # Ctrl+C, or the app closed while DAS was still starting: a normal stop, no traceback.
+        print("[DAS] Stopped.")
     except Exception:
         traceback.print_exc()      # into logs/backend.log when hidden
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    run()

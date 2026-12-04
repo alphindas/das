@@ -22,8 +22,9 @@ def is_wake_word(model, frame):
     return max(scores.values()) >= config.WAKE_THRESHOLD, took_ms
 
 
-def wait_for_wake_word(model, mic):
-    """Block until the wake word is heard. Returns the scoring time of that last frame (ms)."""
+def wait_for_wake_word(model, mic, interrupt=None):
+    """Block until the wake word is heard. Returns the scoring time of that last frame (ms).
+    interrupt: a threading.Event; when it is set (an alarm is due), stop and return None."""
     print("\n[DAS] Sleeping... say the wake word.")
     model.reset()   # forget the old audio, so the last wake word can't trigger again
     mic.flush()     # skip what the mic heard while DAS was busy or speaking
@@ -33,6 +34,8 @@ def wait_for_wake_word(model, mic):
     mic.enter_idle()
     try:
         while True:
+            if interrupt is not None and interrupt.is_set():
+                return None
             frame = mic.read()
             began = time.perf_counter()
             scores = model.predict(frame)

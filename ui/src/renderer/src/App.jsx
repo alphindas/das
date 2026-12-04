@@ -8,6 +8,7 @@ import { initialUiState, uiReducer } from './appState'
 import TitleBar from './components/TitleBar'
 import Captions from './components/Captions'
 import ApprovalBar from './components/ApprovalBar'
+import AlertBar from './components/AlertBar'
 import SidePanel from './components/SidePanel'
 import Settings from './components/Settings'
 
@@ -74,6 +75,9 @@ export default function App() {
         return
       }
       if (message.type === 'state' && message.state !== 'thinking') live.tokenRate = 0
+      // The main process shows the Windows notifications.
+      if (!demo && message.type === 'alert') window.das.reportAlert(message)
+      if (!demo && message.type === 'missed') window.das.reportMissed(message.items)
       dispatch({ type: 'message', message })
     }
 
@@ -140,6 +144,11 @@ export default function App() {
     if (!sent) dispatch({ type: 'disconnected' })
   }, [])
 
+  const actOnAlert = useCallback((id, action) => {
+    const sent = sourceRef.current?.send({ type: 'alert_action', id, action })
+    if (!sent) dispatch({ type: 'disconnected' })
+  }, [])
+
   // Backend crashed, cannot start, or keeps failing: show the error orb with the reason, even
   // though there is no connection to tell us. (When it is running again its own state takes over.)
   const backendDown =
@@ -190,6 +199,7 @@ export default function App() {
           <span className="status-note">{note}</span>
         </div>
 
+        <AlertBar alert={ui.alert} onAction={actOnAlert} />
         <ApprovalBar waiting={waiting} onAnswer={answerApproval} />
         <Captions history={ui.history} errorMessage={errorMessage} />
       </main>

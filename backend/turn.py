@@ -5,7 +5,7 @@ Threads (plain Python threads, one job each):
   llm thread   streams the answer, runs tools, cuts the answer into sentences, puts them in a queue
   tts thread   takes a sentence, asks Sarvam for audio, hands it to the player
   this thread  reads the mic, watches for barge-in, updates captions and states,
-               and runs SPOKEN APPROVALS (it owns the mic and the speaker)
+               and runs SPOKEN APPROVALS and SHORT QUESTIONS (it owns the mic and the speaker)
 A threading.Event called `cancel` tells the two workers to stop.
 
 Spoken approval, step by step (see _spoken_approval):
@@ -45,6 +45,47 @@ ANSWER_MAX_GAP_SECONDS = 0.3       # a two-syllable "sheri" can dip in the middl
 ANSWER_SILENCE_SECONDS = 0.8       # stop sooner after a short answer
 
 
+def listen_short(mic, vad, voice_ended_at, should_stop):
+    """Listen for a short answer right after DAS asked something, with the speaker closed.
+    Used for spoken approvals and for short questions; no wake word is needed.
+
+    voice_ended_at: when DAS's last sound reached the room. Only audio captured while its
+    voice was audible is thrown away. Closing the speaker takes about 0.25 s, and people
+    answer straight away, so audio captured AFTER the voice ended is kept.
+
+    Returns (recording, note): recording is what record_command returns (None if nobody
+    spoke, or should_stop() said to give up); note says what was heard, for the log."""
+    cut_at = voice_ended_at + ECHO_MARGIN_SECONDS         # room echo of DAS's last word
+    kept, dropped = mic.keep_recent(max(0.0, time.perf_counter() - cut_at))
+    vad.reset()
+    stats = {}
+    began = time.perf_counter()
+    recording = record_command(
+        mic, vad, max_seconds=config.ANSWER_SECONDS, should_stop=should_stop,
+        silence_seconds=ANSWER_SILENCE_SECONDS, min_speech_seconds=ANSWER_MIN_SPEECH_SECONDS,
+        max_gap_seconds=ANSWER_MAX_GAP_SECONDS, stats=stats)
+    listened = time.perf_counter() - began
+    note = (f"dropped {dropped * 1000:.0f} ms of DAS's own voice, kept {kept * 1000:.0f} ms "
+            f"captured after it ended; listened {listened:.1f} s; "
+            f"VAD peak {stats.get('peak', 0):.2f}, speech windows {stats.get('speech_windows', 0)}"
+            f"/{stats.get('windows', 0)}")
+    return recording, note
+
+
+_ALARM_WORDS = ("alarm", "wake", "അലാറം", "ഉണർത്ത", "എഴുന്നേൽ")
+
+
+def _alarm_request_before(history):
+    """If DAS answered your last alarm request with a question ("What time?"), that request,
+    so "tomorrow morning" said there still counts. Otherwise ""."""
+    if len(history) < 3 or not all(isinstance(m, dict) for m in history[-3:]):
+        return ""
+    request, reply = history[-3], history[-2]
+    asked = reply["role"] == "assistant" and reply["content"].rstrip().endswith("?")
+    about_alarm = any(word in request["content"].casefold() for word in _ALARM_WORDS)
+    return request["content"] if asked and request["role"] == "user" and about_alarm else ""
+
+
 class TurnResult:
     def __init__(self, barge_in, spoken, error):
         self.barge_in = barge_in      # the user interrupted
@@ -57,6 +98,18 @@ class ApprovalRequest:
         self.id = approval_id
         self.question = question
         self.listen_from = None       # perf_counter() when DAS stopped talking and the user's turn began
+
+
+class ShortQuestion:
+    """"7 in the morning or the evening?" understand(text) turns the answer into a value, or
+    None if it is unclear."""
+
+    def __init__(self, question, again, give_up, understand, lang):
+        self.question, self.again, self.give_up = question, again, give_up
+        self.understand, self.lang = understand, lang
+        self.answer = None
+        self.heard_lang = None        # the language of what was last heard
+        self.done = threading.Event()
 
 
 class Turn:
@@ -78,6 +131,7 @@ class Turn:
         self._tts_done = threading.Event()
         self._approval_requests = queue.Queue()
         self._in_approval = False
+        self._question_lines = set()           # questions and approvals: spoken, not kept in history
         self._error = None
         self._shown = 0                        # how many spoken sentences are already in the caption
         self._state_name = "thinking"
@@ -85,6 +139,7 @@ class Turn:
         self._token_count = 0
         self._token_window_start = time.perf_counter()
         self.ctx = ToolContext(timer, send, self._tool_state, self.ask_approval)
+        self.ctx.ask_short = self.ask_short
 
     # ---------- public ----------
     def run(self, user_text=None, fixed_reply=None, script_tool=None):
@@ -92,8 +147,13 @@ class Turn:
         that one tool (through the normal approval rules) instead of asking the LLM; used
         by the DAS_DEV "test approval" phrase. Returns a TurnResult."""
         uses_history = fixed_reply is None and script_tool is None
+        # Tools that save something to be said later (reminders) need to know the language.
+        malayalam = self.lang == "ml-IN" or any("ഀ" <= c <= "ൿ" for c in user_text or "")
+        self.ctx.lang = "ml-IN" if malayalam else "en-IN"
+        self.ctx.user_text = user_text or ""
         if uses_history:
             self.agent.add_user(user_text)
+            self.ctx.earlier_text = _alarm_request_before(getattr(self.agent, "history", []))
         self.player.new_turn()
         self.mic.flush()            # drop audio from while we were in speech-to-text
         self.wake.reset()           # forget the wake word that started this turn
@@ -117,6 +177,9 @@ class Turn:
                     request = self._approval_requests.get_nowait()
                 except queue.Empty:
                     request = None
+                if isinstance(request, ShortQuestion):
+                    self._spoken_question(request)
+                    continue
                 if request is not None:
                     self._spoken_approval(request)
                     continue
@@ -227,6 +290,95 @@ class Turn:
             self.timer.add_wait(request.listen_from, time.perf_counter())
         return ok
 
+    # ---------- short questions ----------
+    def ask_short(self, question, again, give_up, understand, lang):
+        """Called on the LLM thread. Asks, listens (no wake word), asks once more if unclear.
+        Returns what understand() made of the answer, or None after saying give_up."""
+        request = ShortQuestion(question, again, give_up, understand, lang)
+        self._approval_requests.put(request)              # the voice thread does the work
+        while not request.done.wait(0.1):
+            if self.cancel.is_set():
+                return None
+        return request.answer
+
+    def _spoken_question(self, request):
+        """Runs on the voice thread. Barge-in is off, as for approvals."""
+        self._in_approval = True
+        asked_at = None
+        try:
+            if not self._wait_until_quiet():
+                return
+            for attempt, line in enumerate((request.question, request.again), start=1):
+                self._question_lines.add(line)
+                self._state("speaking")
+                voice_ended_at = self._say(line, request.lang)
+                asked_at = asked_at or time.perf_counter()
+                self._state("listening")
+                request.answer = self._hear_choice(request, voice_ended_at, attempt)
+                if request.answer is not None or self.cancel.is_set():
+                    return
+            self._state("speaking")
+            self._say(request.give_up, request.lang)
+            self.ctx.end_reply = True
+        except Exception as e:
+            print(f"[DAS] Question error: {type(e).__name__}: {e}")
+        finally:
+            if asked_at is not None:                      # your answering time is not DAS being slow
+                self.timer.add_wait(asked_at, time.perf_counter())
+            self._after_question()
+            self._state("thinking")
+            request.done.set()
+
+    def _hear_choice(self, request, voice_ended_at, attempt):
+        recording, audio_note = listen_short(self.mic, self.vad, voice_ended_at, self.cancel.is_set)
+        label = f"[DAS] Question try {attempt}/2:"
+        if recording is None:
+            print(f"{label} no speech detected ({audio_note})")
+            return None
+        self.timer.count("stt_calls")
+        try:
+            text, language = speech_to_text(recording[0], short_answer=True)
+        except OfflineEnglishOnly as e:
+            print(f"{label} offline speech-to-text could not understand it ({e}) ({audio_note})")
+            return None
+        request.heard_lang = language
+        answer = request.understand(text)
+        print(f"{label} STT heard {text!r} (language {language}) -> {answer or 'unclear'} ({audio_note})")
+        return answer
+
+    # ---------- after a ring ----------
+    def listen_for_alert_answer(self, woke_at, understand, question, lang):
+        """Called on the voice thread, with no LLM: listen at once; if that is unclear, ask
+        `question` once and listen again. Returns (answer or None, language heard)."""
+        request = ShortQuestion(question, None, None, understand, lang)
+        self.player.new_turn()
+        answer = self._hear_choice(request, woke_at, 1)
+        if answer is None:
+            self._state("speaking")
+            voice_ended_at = self._say(question, lang)
+            self._state("listening")
+            answer = self._hear_choice(request, voice_ended_at, 2)
+        return answer, request.heard_lang
+
+    def _wait_until_quiet(self, still_wanted=lambda: True):
+        """Let DAS finish what it was saying. False: give up (cancelled, too long, or no
+        longer wanted)."""
+        deadline = time.monotonic() + SPEAK_WAIT_SECONDS
+        while not self._quiet():
+            self._sync_captions()
+            if not still_wanted() or self.cancel.is_set() or time.monotonic() > deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def _after_question(self):
+        """Back to a normal turn: speaker open, nothing old in the mic."""
+        self._in_approval = False
+        self.player.start()
+        self.mic.flush()
+        self.wake.reset()
+        self.vad.reset()
+
     def _quiet(self):
         with self._pending_lock:
             nothing_queued = self._pending == 0
@@ -237,16 +389,13 @@ class Turn:
         gate = self.gate
         self._in_approval = True
         try:
-            deadline = time.monotonic() + SPEAK_WAIT_SECONDS
-            while not self._quiet():                      # 1. let DAS finish what it was saying
-                self._sync_captions()
-                if not gate.is_open(request.id):
-                    return                                # a button already answered
-                if self.cancel.is_set() or time.monotonic() > deadline:
+            # 1. let DAS finish what it was saying
+            if not self._wait_until_quiet(lambda: gate.is_open(request.id)):
+                if gate.is_open(request.id):
                     gate.resolve(request.id, False)       # cannot ask safely: that is a no
-                    return
-                time.sleep(0.02)
+                return                                    # else: a button already answered
             for attempt, line in enumerate((request.question, "Please say yes or no."), start=1):
+                self._question_lines.add(line)
                 voice_ended_at = self._say(line)          # 2. ask (then ask again once)
                 if request.listen_from is None:
                     request.listen_from = time.perf_counter()
@@ -263,19 +412,15 @@ class Turn:
             print(f"[DAS] Approval error: {type(e).__name__}: {e}")
             gate.resolve(request.id, False)
         finally:
-            self._in_approval = False
-            self.player.start()
-            self.mic.flush()
-            self.wake.reset()
-            self.vad.reset()
+            self._after_question()
 
-    def _say(self, text):
+    def _say(self, text, lang=QUESTION_LANG):
         """Speak one line and wait until it has been played, then close the speaker.
         Returns the time (perf_counter) when its last sound reached the room."""
         self.player.start()
         self.timer.start_once("tts_first_audio")
         self.timer.count("tts_calls")
-        clips = trim_trailing_silence(synthesize(text, QUESTION_LANG))   # no dead air after the question
+        clips = trim_trailing_silence(synthesize(text, lang))            # no dead air after the question
         self.player.add(text, clips)
         deadline = time.monotonic() + SPEAK_WAIT_SECONDS
         while not self.player.is_idle() and time.monotonic() < deadline and not self.cancel.is_set():
@@ -287,29 +432,13 @@ class Turn:
         return sound_ended
 
     def _listen_for_answer(self, approval_id, voice_ended_at, attempt):
-        """Listen with the speaker closed. Returns "yes", "no", "unclear", or None if someone
-        else (a button) answered first.
-
-        Only audio captured while DAS's voice was audible is thrown away. Closing the speaker
-        takes about 0.25 s, and people answer straight away, so audio captured AFTER the voice
-        ended is kept: an answer that has already started is not lost."""
+        """Listen for yes or no. Returns "yes", "no", "unclear", or None if someone else (a
+        button) answered first."""
         gate = self.gate
-        cut_at = voice_ended_at + ECHO_MARGIN_SECONDS         # room echo of DAS's last word
-        kept, dropped = self.mic.keep_recent(max(0.0, time.perf_counter() - cut_at))
-        self.vad.reset()
-        stats = {}
-        began = time.perf_counter()
-        recording = record_command(
-            self.mic, self.vad, max_seconds=config.ANSWER_SECONDS,
-            should_stop=lambda: not gate.is_open(approval_id) or self.cancel.is_set(),
-            silence_seconds=ANSWER_SILENCE_SECONDS, min_speech_seconds=ANSWER_MIN_SPEECH_SECONDS,
-            max_gap_seconds=ANSWER_MAX_GAP_SECONDS, stats=stats)
-        listened = time.perf_counter() - began
+        recording, audio_note = listen_short(
+            self.mic, self.vad, voice_ended_at,
+            lambda: not gate.is_open(approval_id) or self.cancel.is_set())
         label = f"[DAS] Approval try {attempt}/2:"
-        audio_note = (f"dropped {dropped * 1000:.0f} ms of DAS's own voice, kept {kept * 1000:.0f} ms "
-                      f"captured after it ended; listened {listened:.1f} s; "
-                      f"VAD peak {stats.get('peak', 0):.2f}, speech windows {stats.get('speech_windows', 0)}"
-                      f"/{stats.get('windows', 0)}")
         if not gate.is_open(approval_id):
             print(f"{label} answered by a button while listening ({audio_note})")
             return None
@@ -359,8 +488,12 @@ class Turn:
         if spoken:
             self._caption(shown_text, final=True)
         if uses_history:
-            # History keeps only what was really said out loud.
-            self.agent.add_assistant(shown_text if spoken else ("" if complete else "…"))
+            # History keeps only what was really said out loud, minus the questions asked for a
+            # TOOL (approvals, "morning or the evening?"): the history has no tool calls, so the
+            # model would read them as its own words and ask them itself next time.
+            said = " ".join(s for s in spoken_sentences if s not in self._question_lines)
+            self.agent.add_assistant((said if complete else said + "…") if said
+                                     else ("" if complete else "…"))
 
         if self._error is not None:
             self._report_error(self._error)

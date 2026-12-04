@@ -40,5 +40,7 @@ def console_line(error, private=False):
     """Everything useful for debugging. For a mail/calendar turn only the error type, so a
     message that quotes the request can never put private text on the console."""
     if private:
-        return f"{type(error).__name__} (details hidden: mail/calendar turn)"
+        return f"{type(error).__name__} (details hidden: private turn, mail/calendar/notes)"
+    if "failed_generation" in str(error):     # Groq quotes the refused tool call, maybe a note or a mail
+        return f"{type(error).__name__} (details hidden: a refused tool call)"
     return f"{type(error).__name__}: {error}"[:600]

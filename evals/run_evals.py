@@ -153,6 +153,18 @@ def summarize(commands, results, details=None):
     }
 
 
+def by_set(commands, results):
+    """Accuracy for each group of commands, so new tools cannot hide a drop on the old ones.
+    A command without "set" belongs to "old"."""
+    groups = {}
+    for name in dict.fromkeys(c.get("set", "old") for c in commands):
+        keep = [i for i, c in enumerate(commands) if c.get("set", "old") == name]
+        part = summarize([commands[i] for i in keep], [[run[i] for i in keep] for run in results])
+        groups[name] = {key: part[key] for key in
+                        ("commands", "not_measured", "accuracy_mean", "accuracy_min", "accuracy_max")}
+    return groups
+
+
 def is_invalid(report):
     return report["not_measured_share"] > INVALID_IF_MORE_THAN
 
@@ -211,6 +223,7 @@ def main():
     results, stopped_early = collect(client, commands, args.runs, details=details)
 
     report = summarize(commands, results, details)
+    report["by_set"] = by_set(commands, results)
     if stopped_early or is_invalid(report):
         share = report["not_measured_share"]
         print(f"\nINVALID RUN: {report['not_measured']} of {report['calls']} calls ({share:.0%}) were "
@@ -221,6 +234,9 @@ def main():
     mean, low, high = report["accuracy_mean"], report["accuracy_min"], report["accuracy_max"]
     print(f"\ntool choice: mean {mean:.0%}  (min {low:.0%}, max {high:.0%})  "
           f"over {report['runs']} runs of {report['commands']} commands")
+    for name, part in report["by_set"].items():
+        score = "not measured" if part["accuracy_mean"] is None else f"{part['accuracy_mean']:.0%}"
+        print(f"  {name} commands ({part['commands']}): {score}")
     if report["not_measured"]:
         print(f"{report['not_measured']} of {report['calls']} calls were rate limited and are "
               "NOT MEASURED (not counted as misses).")

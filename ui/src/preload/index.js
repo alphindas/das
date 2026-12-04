@@ -33,5 +33,9 @@ contextBridge.exposeInMainWorld('das', {
   },
 
   // Tell the main process the orb state, so it can pop the window up when DAS wakes.
-  reportOrbState: (state) => ipcRenderer.send('app:orb-state', state)
+  reportOrbState: (state) => ipcRenderer.send('app:orb-state', state),
+
+  // Reminders and alarms: the main process shows the Windows notification.
+  reportAlert: (alert) => ipcRenderer.send('app:alert', alert),
+  reportMissed: (items) => ipcRenderer.send('app:missed', items)
 })

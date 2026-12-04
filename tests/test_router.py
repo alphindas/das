@@ -78,7 +78,8 @@ def test_history_is_trimmed():
     agent.add_user("last")
     messages = agent._messages("big")
     said = [m for m in messages if m["role"] != "system"]
-    assert len(said) == agent_module.HISTORY_MESSAGES
+    # a full history is cut to HISTORY_KEEP in one go, then it starts with a user message
+    assert len(said) == agent_module.HISTORY_KEEP - 1 and said[0]["role"] == "user"
     old = [m for m in said if m["role"] == "assistant"]
     assert len(old[0]["content"]) == agent_module.OLD_REPLY_CHARS + 1
     assert len(old[-1]["content"]) == 1000                      # the newest reply is whole
@@ -187,7 +188,7 @@ def test_a_good_first_reply_is_kept_and_tokens_are_added_up():
     rounds = [[chunk("Turning it up. "), chunk(calls=[call("volume")]), usage_chunk(900, 0, 30)],
               [chunk("Done."), usage_chunk(950, 800, 5)]]
     agent = make_agent(lambda model, n: rounds[n - 1], "volume up")
-    assert run(agent, log) == ["Turning it up.", "Done."]
+    assert run(agent, log) == ["Done."]          # words before a quick PC tool are dropped
     stats = agent.last_turn
     assert (stats["model"], stats["escalated"]) == (SMALL, None)
     assert (stats["prompt_tokens"], stats["cached_tokens"], stats["completion_tokens"]) == (1850, 800, 35)

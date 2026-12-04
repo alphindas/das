@@ -8,11 +8,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from backend import alert_text
 from backend import config, turn as turn_module
 from backend.audio import player as player_module
 from backend.brain import agent as agent_module
 from backend.brain.agent import Agent
 from backend.safety.approve import ApprovalGate, parse_answer
+from backend.tools import reminders
+from backend.tools.alarm_time import clarify_alarm
 from backend.tools.base import Tool
 from backend.tools.executor import Executor, ToolContext
 from test_turn import FakeMic, FakeVad, FakeWake, make_turn
@@ -144,6 +147,12 @@ def world(monkeypatch, tmp_path):
 
     ran, sent = [], []
     tools = [
+        # The real AM/PM question, in front of a fake alarm that records the time it was given.
+        Tool(name="alarm", group="reminders", risk="local", icon="pc",
+             func=lambda at, repeat="once": ran.append(at) or "set", description="",
+             parameters={"type": "object", "properties": {}},
+             clarify=lambda a, ctx: clarify_alarm({"time": "7:00"}, ctx),
+             describe=lambda a: "Set an alarm"),
         Tool(name="read_page", group="web", risk="read", icon="browser", func=lambda: "page text",
              description="", parameters={"type": "object", "properties": {}}, describe=lambda a: "Read",
              untrusted_output=True, source=lambda a: "page"),
@@ -175,7 +184,7 @@ def world(monkeypatch, tmp_path):
                 self.results.append(executor.run_call(name, "{}", ctx, cancel))
             yield "All finished."
 
-    def run(calls, voice, buttons=None, intro=True):
+    def run(calls, voice, buttons=None, intro=True, extra_tools=()):
         """voice: list of what the user says (or "SILENCE"). Returns (result, agent, gate, sent)."""
         answers.extend(voice)
         heard.extend(v for v in voice if v != "SILENCE")
@@ -183,8 +192,10 @@ def world(monkeypatch, tmp_path):
         agent = ToolAgent(calls, intro)
         t, timer = make_turn(player, sent, agent, FakeWake(), tmp_path)
         t.mic = Mic()
-        t.gate, t.executor = gate, Executor(tools)
+        t.gate, t.executor = gate, Executor(tools + list(extra_tools))
         t.ctx = ToolContext(timer, sent.append, t._tool_state, t.ask_approval)
+        t.ctx.ask_short = t.ask_short
+        agent.ctx = t.ctx
         if buttons:
             def press():
                 while not gate.waiting():
@@ -197,7 +208,15 @@ def world(monkeypatch, tmp_path):
         player.close()
         return result, agent, gate, timer
 
-    yield SimpleNamespace(run=run, rec=rec, ran=ran, sent=sent, player=player)
+    def alert_turn(voice):
+        """A turn with no LLM, as voice_loop makes it after a ring."""
+        answers.extend(voice)
+        heard.extend(v for v in voice if v != "SILENCE")
+        t, _ = make_turn(player, sent, ToolAgent([]), FakeWake(), tmp_path)
+        t.mic = Mic()
+        return t
+
+    yield SimpleNamespace(run=run, rec=rec, ran=ran, sent=sent, player=player, alert_turn=alert_turn)
     stop.set()
 
 
@@ -218,6 +237,27 @@ def test_external_action_says_what_it_will_do_then_listens_with_the_speaker_clos
     assert agent.results == ["sent"]
     assert result.spoken.startswith("Working on it. Send email to Rahul about the meeting?")
     assert timer.counts["stt_calls"] == 1 and timer.values["approval_wait"] > 0
+
+
+@pytest.mark.parametrize("voice", [["yes"], ["no"], ["what", "yes"]])
+def test_approval_questions_are_not_kept_as_das_words_in_history(world, voice):
+    result, agent, *_ = world.run(["send_mail"], list(voice))
+    question = "Send email to Rahul about the meeting?"
+    assert question in result.spoken                      # still said and shown
+    remembered = [text for role, text in agent.history if role == "assistant"]
+    assert remembered == ["Working on it. All finished."]
+
+
+def test_cancel_alarm_question_and_say_yes_or_no_are_not_kept_in_history(world):
+    # the real wording of cancel_reminder's question, in front of a fake action
+    cancel_tool = next(t for t in reminders.TOOLS if t.name == "cancel_reminder")
+    fake = Tool(name="cancel", group="reminders", risk="external", icon="pc", func=lambda: "Cancelled.",
+                description="", parameters={"type": "object", "properties": {}},
+                describe=lambda a: cancel_tool.describe({"what": "alarm at 7:00 AM"}))
+    result, agent, *_ = world.run(["cancel"], ["what", "yes"], extra_tools=[fake])
+    assert "Cancel the alarm at 7:00 AM?" in result.spoken and "Please say yes or no." in result.spoken
+    remembered = [text for role, text in agent.history if role == "assistant"]
+    assert remembered == ["Working on it. All finished."]
 
 
 def test_spoken_no_cancels_and_the_model_hears_it(world):
@@ -281,6 +321,72 @@ def test_approval_state_is_shown_and_barge_in_is_off_during_it(world):
     assert "approval" in states and states.index("approval") < states.index("thinking", states.index("approval"))
     assert any(m["type"] == "approval" and m["text"].startswith("Send email to Rahul") for m in world.sent)
     assert any(m["type"] == "approval_resolved" and m["ok"] is True for m in world.sent)
+
+
+# ---------------------------------------------------------------- "morning or evening?"
+ASK = "say:7 in the morning or the evening?"
+GIVE_UP = "say:I didn't set the alarm."
+
+
+@pytest.mark.parametrize("answer,at", [("morning", "2026-12-04T07:00"), ("evening", "2026-12-03T19:00"),
+                                       ("രാത്രി", "2026-12-03T19:00")])
+def test_asks_then_listens_at_once_and_sets_what_you_said(world, clock, answer, at):
+    world.rec.answer_delay = 0.05          # an instant answer would round the waiting time to 0 ms
+    result, agent, _, timer = world.run(["alarm"], [answer])
+    assert [r[:16] for r in world.ran] == [at]
+    events = world.rec.events
+    asked = events.index(ASK)
+    closed = events.index("speaker-closed", asked)
+    listening = events.index("listening", closed)
+    assert events.index("say:Working on it.") < asked < closed < listening   # no wake word in between
+    assert GIVE_UP not in events and not agent.ctx.end_reply
+    # said and shown, but NOT kept as DAS's words: the model copied the question from history
+    remembered = " ".join(text for role, text in agent.history if role == "assistant")
+    assert "morning or the evening" in result.spoken and "morning or the evening" not in remembered
+    assert "All finished." in remembered
+    states = [m["state"] for m in world.sent if m["type"] == "state"]
+    assert "listening" in states and states[states.index("listening") + 1:].count("thinking")
+    assert timer.counts["stt_calls"] == 1 and timer.values["approval_wait"] > 0
+
+
+def test_an_unclear_answer_is_asked_once_more(world, clock):
+    world.run(["alarm"], ["hmm", "p.m."])
+    assert [r[:16] for r in world.ran] == ["2026-12-03T19:00"]
+    assert world.rec.events.count("say:Please say morning or evening.") == 1
+
+
+@pytest.mark.parametrize("answers", [["what", "seven"], ["SILENCE", "SILENCE"]])
+def test_unclear_twice_sets_nothing_and_says_so(world, clock, answers):
+    result, agent, *_ = world.run(["alarm"], answers)
+    assert world.ran == [] and world.rec.events.count(GIVE_UP) == 1
+    assert world.rec.events.count("listening") == 2
+    assert agent.ctx.end_reply and "I didn't set the alarm." in result.spoken
+    assert agent.results[0].startswith("Error: there was no clear answer")
+
+
+# ---------------------------------------------------------------- stop or snooze after a ring
+def hear_after_ring(world, voice):
+    turn = world.alert_turn(voice)
+    answer, _ = turn.listen_for_alert_answer(time.perf_counter(), alert_text.parse_answer,
+                                             "Stop or snooze?", "en-IN")
+    return answer, world.rec.events
+
+
+def test_after_a_ring_it_listens_first_without_saying_anything(world):
+    answer, events = hear_after_ring(world, ["snooze 2 minutes"])
+    assert answer == ("snooze", 2)
+    assert events.index("mic-trimmed") < events.index("listening")
+    assert not any(e.startswith("say:") for e in events)
+
+
+@pytest.mark.parametrize("voice,answer", [(["News for 2 minutes.", "stop"], ("stop", None)),
+                                          (["SILENCE", "SILENCE"], None)])
+def test_after_a_ring_an_unclear_answer_is_asked_once(world, voice, answer):
+    got, events = hear_after_ring(world, voice)
+    assert got == answer
+    assert events.count("say:Stop or snooze?") == 1 and events.count("listening") == 2
+    asked = events.index("say:Stop or snooze?")
+    assert events.index("speaker-closed", asked) < events.index("listening", asked)
 
 
 # ---------------------------------------------------------------- the agent's tool loop
@@ -363,6 +469,17 @@ def test_stops_at_the_tool_limit_and_forces_a_last_answer_without_tools():
     assert "tools" not in last                                 # no tools in the final round
     assert "limit" in last["messages"][-1]["content"] and last["messages"][-1]["role"] == "system"
     assert len(agent.requests) == config.MAX_TOOL_CALLS + 2
+
+
+def test_nothing_more_is_asked_of_the_model_once_das_has_said_it_all():
+    def give_up(args, ctx):
+        ctx.end_reply = True
+        return None
+    tool = echo_tool([])
+    tool.clarify = give_up
+    agent = make_agent([[chunk(calls=[piece(0, "c1", "echo", "{}")])]])
+    assert list(agent.stream_sentences(threading.Event(), executor=Executor([tool]), ctx=ToolContext())) == []
+    assert len(agent.requests) == 1
 
 
 def test_cancel_stops_before_running_more_tools():

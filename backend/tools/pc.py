@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from backend import config
+from backend.audio import system_volume
 from backend.tools.base import Tool, ToolError
 
 # ---------- apps: a fixed allow-list ----------
@@ -84,8 +85,16 @@ def _press(vk, times):
         time.sleep(0.01)
 
 
-def volume(action, steps=5):
-    """Each step is about 2% of the volume."""
+def volume(action, steps=5, percent=None):
+    """up / down: each step is about 2% of the volume. set: exactly `percent`."""
+    if action == "set":
+        if percent is None:
+            raise ToolError("Give the percent to set, 0 to 100.")
+        try:
+            system_volume.put(percent, muted=False if percent > 0 else None)
+        except Exception as e:
+            raise ToolError(f"Could not set the volume ({type(e).__name__}).") from None
+        return f"Volume set to {percent} percent."
     if action == "mute":
         _press(VK_VOLUME_MUTE, 1)
         return "Toggled mute."
@@ -195,12 +204,15 @@ TOOLS = [
     ),
     Tool(
         name="volume", group="pc", risk="local", icon="pc", func=volume,
-        description="Change the speaker volume: up, down, or toggle mute. steps: 1-10, each about 2 percent (default 5).",
+        description=("Change the speaker volume: up, down, toggle mute, or set an exact percent "
+                     "(action 'set' with percent). steps: 1-10, each about 2 percent (default 5)."),
         parameters={"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["up", "down", "mute"]},
-            "steps": {"type": "integer", "minimum": 1, "maximum": 10}},
+            "action": {"type": "string", "enum": ["up", "down", "mute", "set"]},
+            "steps": {"type": "integer", "minimum": 1, "maximum": 10},
+            "percent": {"type": "integer", "minimum": 0, "maximum": 100}},
             "required": ["action"]},
         describe=lambda a: "Mute or unmute the sound" if a["action"] == "mute"
+        else f"Set the volume to {a.get('percent')} percent" if a["action"] == "set"
         else f"Turn the volume {a['action']}",
     ),
     Tool(

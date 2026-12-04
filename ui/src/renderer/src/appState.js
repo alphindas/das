@@ -21,6 +21,7 @@ export const initialUiState = {
   toolCalls: [], // { key, name, ms }
   latency: {}, // stage name -> latest ms
   usage: null, // Sarvam estimate and Groq model status, for the side panel
+  alert: null, // what is ringing: { id, kind, text }
   approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
@@ -102,6 +103,19 @@ function applyMessage(ui, message) {
     case 'approval_resolved':
       return setApprovalStatus(ui, message.id, message.ok === true ? 'approved' : 'cancelled')
 
+    case 'alert': {
+      if (typeof message.id !== 'string') return ui
+      const alert = {
+        id: message.id,
+        kind: String(message.kind),
+        text: String(message.text ?? '').slice(0, 500)
+      }
+      return { ...ui, alert }
+    }
+
+    case 'alert_end':
+      return ui.alert?.id === message.id ? { ...ui, alert: null } : ui
+
     case 'notice':
       return { ...ui, notice: typeof message.text === 'string' ? message.text.slice(0, 500) : '' }
 
@@ -151,6 +165,7 @@ export function uiReducer(ui, action) {
         tool: null,
         errorMessage: '',
         notice: '', // asked again by the backend when we reconnect
+        alert: null, // also sent again, if it is still ringing
         approvals: ui.approvals.map((a) =>
           a.status === 'pending' || a.status === 'sending' ? { ...a, status: 'expired' } : a
         )

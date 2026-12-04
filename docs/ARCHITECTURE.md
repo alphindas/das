@@ -49,7 +49,8 @@ without a backend.
 headphones, or DAS hears itself. On barge-in the speaker queue is emptied (silence
 within one 20 ms block), both threads are stopped and joined, and DAS goes straight
 to listening. The conversation history keeps only the sentences that had started
-playing, plus "…".
+playing, plus "…". Questions asked for a tool (approvals, "morning or the evening?") are
+left out of history: it has no tool calls, so the model could copy a question as its own.
 
 ### Latency stages
 
@@ -227,7 +228,8 @@ you speak -> STT -> LLM (streaming) --tool_calls--> executor --> tool function
 4. The LLM continues (at most **4 tool calls per request**). If it wants a fifth, it gets
    one last round **without tools** and is told to say, in the user's language, that it
    stopped because of the limit.
-5. Tool calls and results live only inside one turn. History keeps only what DAS said.
+5. Tool calls and results live only inside one turn. History keeps only what DAS said,
+   without the approval questions.
 
 ### Risk levels
 
@@ -428,6 +430,10 @@ your words -> router.pick_route -> small | big
 small route only: hold the first reply -> router.check_first_reply
    bad (3+ tools, unknown / big-only tool, bad arguments, empty, garbled) -> big route
 ```
+History is at most 12 messages; when full it is cut to 6 in one go, so its beginning (which
+Groq's cache reuses) does not move every turn. Each request logs a `prefix` id (system prompt and
+tools) and its cached tokens. Words said before a quick tool (pc, reminders, notes, system) are
+dropped on the small route, so there is one confirmation.
 Escalation happens only before a tool has run. Rate limits: a **daily** 429 marks the model in
 `data/groq_limits.json` until Groq's retry-after; a short per-minute one is waited out, a longer
 one moves on. When no model is left DAS says it has hit today's limit and the banner shows when
@@ -469,3 +475,37 @@ and `DAS_SARVAM_CREDITS_DATE`.
 
 Evals (`python -m evals.run_evals`) now go through the router and count escalations.
 
+
+## Block 2: everyday basics
+
+### Reminders, timers, alarms
+```
+tools/reminders.py --saves--> data/everyday.db <--looks once a second-- scheduler.py
+                                                      | due: queue it, set due_event
+voice_loop: waiting for the wake word -- due_event --> ring.py (sound + wake word + buttons)
+   wake word -> alarm / timer: listen for "stop" / "snooze N" only (no LLM)
+                unclear -> "Stop or snooze?" once -> still unclear -> snooze 10 minutes
+                reminder: a normal request
+   button    -> stop / snooze
+   no answer -> missed (alarm 5 min, timer 2 min)
+missed -> said once before the next request is answered, and shown as a notification
+```
+Status of an item: `pending -> ringing -> done`, or `missed -> told`; also `cancelled`.
+
+### Messages added to the UI protocol
+| Message | Meaning |
+|---|---|
+| `{"type":"alert","id","kind","text"}` | Something is ringing (`reminder`, `timer`, `alarm`) |
+| `{"type":"alert_end","id"}` | It stopped; remove the buttons |
+| `{"type":"missed","items":[{"id","text"}]}` | Missed and not yet told. Sent on connect and on change |
+| `{"type":"alert_action","id","action"}` | UI to backend: `stop` or `snooze` |
+
+### Other tools
+| File | Tools |
+|---|---|
+| `tools/notes.py` | `add_note`, `list_notes`, `complete_todo`, `delete_note` (private; delete asks) |
+| `tools/weather.py` | `weather`: Open-Meteo, cached 15 min; offline uses an answer under 3 h old, with its time |
+| `tools/system.py` | `close_app` (polite `WM_CLOSE` only), `system_info` |
+| `tools/pc.py` | `volume` also sets an exact percent (`audio/system_volume.py`, pycaw) |
+
+`Tool.must_ask(args)` makes a call ask for a yes; `Tool.wants_lang` passes the spoken language.

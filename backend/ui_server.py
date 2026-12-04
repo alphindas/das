@@ -39,7 +39,8 @@ class PortInUseError(RuntimeError):
 
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
-                 dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None):
+                 dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
+                 on_alert_action=None, get_alerts=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -47,12 +48,15 @@ class UiServer:
         get_notice(): optional; returns a sentence to show as a banner (or None). Asked every
         time a UI connects, so a fresh login clears it.
         get_usage(): optional; returns the "usage" message for the side panel.
+        on_alert_action(id, "stop"/"snooze") and get_alerts(): optional, for reminders and alarms.
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
         self._get_levels = get_levels
         self._get_notice = get_notice
         self._get_usage = get_usage
+        self._on_alert_action = on_alert_action     # Stop / Snooze pressed
+        self._get_alerts = get_alerts               # () -> messages about ringing / missed alerts
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -191,6 +195,9 @@ class UiServer:
             if self._get_usage:
                 usage = await asyncio.to_thread(self._get_usage)
                 await ws.send(json.dumps(usage, ensure_ascii=False))
+            if self._get_alerts:
+                for message in await asyncio.to_thread(self._get_alerts):
+                    await ws.send(json.dumps(message, ensure_ascii=False))
             for approval in self._waiting_approvals():
                 await ws.send(json.dumps({"type": "approval", **approval}, ensure_ascii=False))
             async for raw in ws:
@@ -235,6 +242,9 @@ class UiServer:
             return
         if message.get("type") == "approve" and isinstance(message.get("id"), str):
             self._on_approve(message["id"], message.get("ok"))   # the gate checks ok is True
+        elif (message.get("type") == "alert_action" and isinstance(message.get("id"), str)
+              and message.get("action") in ("stop", "snooze") and self._on_alert_action):
+            self._on_alert_action(message["id"], message["action"])
         # "settings" and unknown types are ignored for now
 
     def _client_changed(self):

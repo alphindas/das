@@ -36,3 +36,19 @@
 {"id": 36, "text": "രാഹുലിന് വാട്സ്ആപ്പിൽ ഒരു മെസ്സേജ് അയക്കൂ, ഞാൻ ഉടനെ എത്തും എന്ന് പറയൂ", "expected": "whatsapp_draft", "lang": "ml"}
 {"id": 37, "text": "വാട്സ്ആപ്പ് തുറക്കൂ", "expected": "open_site", "lang": "ml"}
 {"id": 38, "text": "Open WhatsApp", "expected": "open_site", "lang": "en"}
+{"id": 39, "text": "Set a timer for 10 minutes", "expected": "set_timer", "lang": "en", "set": "block2"}
+{"id": 40, "text": "പത്ത് മിനിറ്റ് ടൈമർ വെക്കൂ", "expected": "set_timer", "lang": "ml", "set": "block2"}
+{"id": 41, "text": "Remind me to call Amma tomorrow at 7 AM", "expected": "set_reminder", "lang": "en", "set": "block2"}
+{"id": 42, "text": "നാളെ രാവിലെ 7 മണിക്ക് അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം", "expected": "set_reminder", "lang": "ml", "set": "block2"}
+{"id": 43, "text": "Wake me up at 6 tomorrow morning", "expected": "set_alarm", "lang": "en", "set": "block2"}
+{"id": 44, "text": "What reminders do I have?", "expected": "list_reminders", "lang": "en", "set": "block2"}
+{"id": 45, "text": "Cancel my alarm", "expected": "cancel_reminder", "lang": "en", "set": "block2"}
+{"id": 46, "text": "Start the stopwatch", "expected": "stopwatch", "lang": "en", "set": "block2"}
+{"id": 47, "text": "Add milk to my to-do list", "expected": "add_note", "lang": "en", "set": "block2"}
+{"id": 48, "text": "What's on my to-do list?", "expected": "list_notes", "lang": "en", "set": "block2"}
+{"id": 49, "text": "Mark the milk to-do as done", "expected": "complete_todo", "lang": "en", "set": "block2"}
+{"id": 50, "text": "Delete the note about the Wi-Fi", "expected": "delete_note", "lang": "en", "set": "block2"}
+{"id": 51, "text": "ഇന്നത്തെ കാലാവസ്ഥ എങ്ങനെയുണ്ട്?", "expected": "weather", "lang": "ml", "set": "block2"}
+{"id": 52, "text": "Close Notepad", "expected": "close_app", "lang": "en", "set": "block2"}
+{"id": 53, "text": "How much battery is left?", "expected": "system_info", "lang": "en", "set": "block2"}
+{"id": 54, "text": "ശബ്ദം 50 ശതമാനം ആക്കൂ", "expected": "volume", "lang": "ml", "set": "block2"}

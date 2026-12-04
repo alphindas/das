@@ -35,7 +35,12 @@ class Tool:
     prepare: Callable = None
     details: Callable = None        # args -> full text for the approval card (the spoken question stays short)
     sends_out: bool = False         # True: the arguments leave the PC (web search, page address). Asks once private mail/calendar text is in the turn
-    private: bool = False           # True: personal data (mail, calendar). Its text never goes to the console
+    private: bool = False           # True: personal data (mail, calendar, notes). Its text never goes to the console
+    must_ask: Callable = None       # final args -> True if this call always needs a yes (deleting things)
+    # (args, ctx) -> args, run BEFORE prepare. May ask you a short question (ctx.ask_short).
+    # None = no clear answer, so nothing is done.
+    clarify: Callable = None
+    wants_lang: bool = False        # True: func also gets lang="ml-IN" / "en-IN", the language you spoke
 
     def __post_init__(self):
         assert self.risk in RISKS, self.risk

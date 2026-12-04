@@ -4,10 +4,12 @@ Barge-in: if you interrupt while DAS is thinking or talking, the reply stops and
 DAS goes straight back to listening (no second wake word needed).
 """
 
+import queue
 import re
+import secrets
 import time
 
-from backend import config
+from backend import alert_text, config, ring
 from backend.audio import failover, local_stt, local_tts
 from backend.audio.player import Player
 from backend.audio.record import MicError, Microphone, SileroVAD, record_command
@@ -18,6 +20,7 @@ from backend.brain.agent import Agent
 from backend.errors import console_line, friendly_message
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
+from backend.scheduler import Scheduler
 from backend.tools import google_auth
 from backend.tools.executor import Executor
 from backend.turn import Turn
@@ -38,12 +41,19 @@ class Assistant:
         self.player = None
         self.limits = router.Limits(config.GROQ_LIMITS_FILE)
         failover.health().on_change = self.refresh_ui
+        self.scheduler = Scheduler(on_missed=self.send_missed)      # started in run()
+        self.alert_actions = queue.Queue()                          # Stop / Snooze buttons
+        self.current_alert = None                                   # what is ringing now, for the UI
 
     # ---------- talking to the UI ----------
     def attach_ui(self, ui):
         self.ui = ui
 
     def send(self, message):
+        if message.get("type") == "state":
+            # Turn sends its own states ("speaking", "approval"...). levels() must know them,
+            # or the orb gets no mic or speech loudness during a reply.
+            self.state = message["state"]
         if self.ui is not None:
             self.ui.send(message)
 
@@ -68,6 +78,24 @@ class Assistant:
         """The banner and the side panel's usage figures."""
         self.send({"type": "notice", "text": self.notices()})
         self.send(self.usage_message())
+
+    def missed_message(self):
+        return {"type": "missed", "items": [{"id": row["id"], "text": alert_text.short_line(row)}
+                                            for row in self.scheduler.missed()]}
+
+    def send_missed(self):
+        self.send(self.missed_message())
+
+    def alert_messages(self):
+        """For a UI that just connected: what is ringing, and what was missed."""
+        ringing = self.current_alert
+        return ([ringing] if ringing else []) + [self.missed_message()]
+
+    def alert_action(self, alert_id, action):
+        """A button in the UI. Only for the ring that is going on right now."""
+        ringing = self.current_alert
+        if ringing and ringing["id"] == alert_id and action in ("stop", "snooze"):
+            self.alert_actions.put(action)
 
     def set_state(self, name):
         self.state = name
@@ -95,6 +123,7 @@ class Assistant:
         self.player = Player()
         self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
         self.mic.watch_devices()
+        self.scheduler.start()
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 
         barged_in = False
@@ -116,6 +145,7 @@ class Assistant:
         except KeyboardInterrupt:
             print("\n[DAS] Bye!")
         finally:
+            self.scheduler.stop()
             self.set_state("sleeping")
             self.player.stop()
             self.player.close()
@@ -144,16 +174,29 @@ class Assistant:
         if barged_in:
             self.set_state("listening")            # already awake: no wake word needed
         else:
+            if self.scheduler.due_event.is_set():
+                return self.ring_now()
             self.set_state("sleeping")
-            timer.set("wake", wait_for_wake_word(self.wake, self.mic))
+            took = wait_for_wake_word(self.wake, self.mic, interrupt=self.scheduler.due_event)
+            if took is None:
+                return self.ring_now()
+            timer.set("wake", took)
             self.set_state("waking")
             time.sleep(WAKING_SECONDS)
             self.set_state("listening")
 
+        heard = self.listen(timer, preroll)
+        if heard is None:
+            return False, None
+        return self.respond(timer, *heard)
+
+    def listen(self, timer, preroll=None):
+        """Record one request and write it down. Returns (text, language, when you stopped
+        talking), or None if there is nothing to answer."""
         recording = record_command(self.mic, self.vad, preroll=preroll)
         if recording is None:
             print("[DAS] Didn't hear anything.")
-            return False, None
+            return None
         audio, quiet_seconds = recording
         speech_end_at = time.perf_counter() - quiet_seconds
         timer.set("vad", quiet_seconds * 1000)
@@ -166,14 +209,22 @@ class Assistant:
         except local_stt.OfflineEnglishOnly as e:
             print(f"[DAS] Offline speech-to-text could not understand that ({e}).")
             self.say_english_only(timer)
-            return False, None
+            return None
         timer.stop("stt")
         timer.extra["stt_engine"] = failover.health().engines["stt"]
         for stage in ("wake", "vad", "stt"):
             self.send_latency(timer, stage)
         if not text:
-            return False, None
+            return None
         self.send({"type": "caption", "who": "user", "text": text, "lang": lang, "final": True})
+        return text, lang, speech_end_at
+
+    def respond(self, timer, text, lang, speech_end_at):
+        """Answer one request. Returns (barged_in, preroll)."""
+        if self.scheduler.missed():
+            if self.tell_missed(lang):                 # you interrupted: listen again
+                return True, None
+            speech_end_at = None                       # the wait was the notice, not DAS being slow
 
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
                     self.send, timer, lang, speech_end_at, gate=self.gate, executor=self.executor)
@@ -188,12 +239,12 @@ class Assistant:
             self.player.close()   # closed again before we listen for the wake word
             # Mail and calendar turns are private: no words of them reach the console.
             if turn.ctx.private:
-                print(f"[You ({lang})] (hidden: mail/calendar turn)")
+                print(f"[You ({lang})] (hidden: private turn)")
             else:
                 print(f"[You ({lang})] {text}")
 
         if turn.ctx.private:
-            print("[DAS] (reply hidden: mail/calendar turn)")
+            print("[DAS] (reply hidden: private turn)")
         else:
             print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
         timer.finish()
@@ -208,6 +259,112 @@ class Assistant:
             # In "wake" mode that audio is the wake word itself, which is not part of the command.
             return True, (self.mic.recent() if config.BARGE_IN == "voice" else None)
         return False, None
+
+    # ---------- reminders, timers, alarms ----------
+    def say(self, line, lang):
+        """Speak one fixed sentence (no LLM). Returns the TurnResult."""
+        turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
+                    self.send, TurnTimer(), lang, gate=self.gate, executor=self.executor)
+        self.player.start()
+        try:
+            return turn.run(fixed_reply=line)
+        finally:
+            self.player.close()
+
+    def tell_missed(self, lang):
+        """Say what was missed, once. Returns True if you interrupted."""
+        rows = self.scheduler.missed()
+        lang = "ml-IN" if lang == "ml-IN" else "en-IN"
+        result = self.say(alert_text.missed_sentence(rows, lang), lang)
+        # In the log with your own words hidden: kinds and times are enough to check it.
+        hidden = [{**dict(row), "text": "(text hidden)" if row["text"] else ""} for row in rows]
+        outcome = ("interrupted" if result.barge_in else
+                   "said" if result.spoken and result.error is None else "NOT spoken, will try again")
+        print(f"[DAS] Missed notice ({outcome}): {alert_text.missed_sentence(hidden, lang)}")
+        # Cutting it off counts as told (you chose to); a failure to speak does not.
+        if result.barge_in or (result.spoken and result.error is None):
+            self.scheduler.told(rows)
+            if len(rows) > alert_text.MISSED_SPOKEN:
+                self.send({"type": "caption", "who": "das", "lang": "en-IN", "final": True,
+                           "text": " · ".join(alert_text.short_line(row) for row in rows)})
+            self.send_missed()
+        return result.barge_in
+
+    def ring_now(self):
+        """Ring what is due. Returns (barged_in, preroll) like one_round."""
+        rows = self.scheduler.take()
+        if not rows:
+            return False, None
+        while not self.alert_actions.empty():                # old button presses
+            self.alert_actions.get_nowait()
+        kinds = [row["kind"] for row in rows]
+        kind = next(k for k in ("alarm", "timer", "reminder") if k in kinds)
+        alert_id = secrets.token_hex(8)
+        self.current_alert = {"type": "alert", "id": alert_id, "kind": kind,
+                              "text": " · ".join(alert_text.short_line(row) for row in rows)}
+        self.set_state("speaking")
+        self.send(self.current_alert)
+        for row in rows:
+            self.send({"type": "caption", "who": "das", "lang": row["lang"], "final": True,
+                       "text": alert_text.announcement(row, row["lang"])})
+        ended = None
+        info = {}
+        try:
+            ended = ring.ring(rows, self.player, self.mic, self.wake, self.alert_actions, info)
+        finally:
+            self.current_alert = None
+            self.send({"type": "alert_end", "id": alert_id})
+            if ended is None:                                # it failed: tell you later
+                self.scheduler.miss(rows)
+        print(f"[DAS] Ringing ended: {ended}.")
+        if ended == "wake" and any(kind in ring.LOUD_KINDS for kind in kinds):
+            # Still "ringing" in the database until you say stop or snooze.
+            return self.after_ring(rows, info.get("woke_at") or time.perf_counter())
+        if ended == "timeout":
+            self.scheduler.miss(rows)
+        elif ended == "snooze":
+            self.scheduler.snooze(rows, config.SNOOZE_MINUTES)
+        else:
+            self.scheduler.done(rows)                        # stop, spoken, or the wake word
+        if ended == "wake":                                  # it was only a reminder
+            return self.listen_and_respond()
+        return False, None
+
+    def listen_and_respond(self):
+        """A normal request without the wake word."""
+        timer = TurnTimer()
+        self.set_state("listening")
+        heard = self.listen(timer)
+        if heard is None:
+            return False, None
+        return self.respond(timer, *heard)
+
+    def after_ring(self, rows, woke_at):
+        """The wake word stopped an alarm or timer. The next thing you say can ONLY be stop or
+        snooze (never a normal request, so a mishearing cannot lose the alarm). Unclear: ask
+        once. Still unclear, or anything goes wrong: snooze."""
+        lang = rows[0]["lang"]
+        turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
+                    self.send, TurnTimer(), lang, gate=self.gate, executor=self.executor)
+        command, minutes = "snooze", config.SNOOZE_MINUTES
+        try:
+            self.set_state("listening")
+            answer, heard_lang = turn.listen_for_alert_answer(
+                woke_at, alert_text.parse_answer, alert_text.stop_or_snooze(lang), lang)
+            if answer is not None:
+                command, minutes = answer
+                lang = heard_lang if heard_lang in ("ml-IN", "en-IN") else lang
+        except Exception as e:
+            print(f"[DAS] Could not hear stop or snooze ({type(e).__name__}).")
+        finally:                                  # even if DAS is shutting down right now
+            self.player.close()
+            if command == "stop":
+                self.scheduler.done(rows)
+            else:
+                self.scheduler.snooze(rows, minutes)
+        print(f"[DAS] Alert answer: {command}" + (f" {minutes} min." if command == "snooze" else "."))
+        line = alert_text.stopped(lang) if command == "stop" else alert_text.snoozed(minutes, lang)
+        return self.say(line, lang).barge_in, None
 
     def say_english_only(self, timer):
         """Offline and not understood: say so once per offline spell, afterwards only show it."""

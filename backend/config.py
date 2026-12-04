@@ -99,6 +99,18 @@ MODEL_FALLBACK = os.getenv("DAS_MODEL_FALLBACK", "qwen/qwen3.8-27b")     # last:
 DATA_DIR = PROJECT_DIR / "data"
 GROQ_LIMITS_FILE = DATA_DIR / "groq_limits.json"     # models that used up their day
 SARVAM_USAGE_FILE = DATA_DIR / "usage.json"          # seconds and characters per day
+EVERYDAY_DB = DATA_DIR / "everyday.db"               # reminders, alarms, timers, notes, to-dos
+
+# ---------- reminders, timers, alarms ----------
+ALARM_RING_SECONDS = 300         # an unanswered alarm stops by itself, then counts as missed
+TIMER_RING_SECONDS = 120         # the same for a timer
+SNOOZE_MINUTES = 10              # "snooze" without a number
+MISSED_GRACE_SECONDS = 120       # found this late (PC off or asleep) = missed, not rung
+ALARM_MIN_VOLUME = 30            # alarms and timers are raised to at least this while ringing
+
+# ---------- weather (Open-Meteo, no key) ----------
+WEATHER_PLACE = os.getenv("DAS_WEATHER_PLACE", "").strip() or "Ernakulam"
+ERNAKULAM = (9.98, 76.28)        # other places are looked up by name
 
 
 # ---------- Sarvam credits (an estimate: Sarvam is not asked for the balance) ----------

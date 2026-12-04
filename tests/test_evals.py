@@ -28,6 +28,14 @@ def test_summary_mean_min_max_and_misses():
     assert [m["id"] for m in report["misses"]] == [1, 2]
 
 
+def test_old_and_new_commands_are_scored_apart():
+    commands = [{"id": 1, "text": "a", "expected": "x"}, {"id": 2, "text": "b", "expected": "y", "set": "block2"}]
+    groups = run_evals.by_set(commands, [["x", "z"]])
+    assert (groups["old"]["accuracy_mean"], groups["block2"]["accuracy_mean"]) == (1.0, 0.0)
+    old = [c for c in run_evals.load_commands() if "set" not in c]
+    assert [c["id"] for c in old] == list(range(1, 39))          # the earlier 38 are unchanged
+
+
 # ---------- rate limits ----------
 import httpx
 import pytest

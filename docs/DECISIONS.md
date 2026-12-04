@@ -813,3 +813,184 @@ escalation (#11, a badly formed tool call from the small model).
 **Evals not rerun** after the time-format prompt change (item 9) or this schema change. The last
 score (38 of 38) is from before both. Rerun `python -m evals.run_evals --runs 1` when the
 `gpt-oss-120b` daily quota resets.
+
+## Final build, Block 2 - Everyday basics (2026-12-03)
+
+**What:** reminders, timers, alarms and a stopwatch (SQLite, survive a restart), notes and
+to-dos, weather (Open-Meteo), `close_app`, exact volume %, battery / system figures. Details:
+`docs/ARCHITECTURE.md` ("Block 2").
+
+**Not yet done:** the live checks (token counts, time arguments, full eval) are on hold until the
+`gpt-oss-120b` daily quota resets. No live Groq calls were made for this block. Voice test pending.
+
+**Decisions (Alphin's)**
+
+- **Missed** = found more than 2 minutes late (PC off or asleep, DAS not running), or an alarm
+  (5 min) / timer (2 min) that stopped by itself unanswered. Never rung late. Said once at the next
+  wake, before that request is answered, plus one notification at start. Alternatives: ring late;
+  speak at start-up (would startle at login).
+- **Stopping a ring:** the wake word ("Hey Jarvis"), through the same check that interrupts DAS's
+  speech, then "stop" / "snooze" / "നിർത്തൂ" / "പിന്നെ" handled without the LLM (changed after the
+  voice test, see below) (snooze: 10 minutes
+  unless a number is said). Also Stop / Snooze buttons. Alternative: listen for a bare "stop"
+  (speech-to-text on alarm noise: unreliable and costs credits).
+- **Alarm volume:** alarms and timers are raised to 30% if lower or muted; the exact earlier level
+  and mute state are put back when the ring ends, also on an error. Reminders keep the volume.
+- **Repeats:** once, daily, weekdays, weekly. Alternative: chosen weekdays (more for the small model
+  to get wrong).
+- **Approval:** deleting a note or to-do, and cancelling a reminder or alarm, always ask
+  (`Tool.must_ask`). Closing an app, cancelling a timer and marking a to-do done do not.
+- **Notes are private like mail** (hidden in the console and `backend.log`) and separate from
+  Block 3's memory.
+- **close_app:** allow-list, `WM_CLOSE` only, never force-kill. File Explorer is refused.
+- **Packages:** `pycaw` (MIT) and `psutil` (BSD), pinned. Alternative: raw ctypes COM code.
+- **Eval:** after adding tools, run all 38 old + 16 new commands, scored apart; if the old score
+  drops, decide before the tools are committed.
+
+**Times**
+
+- Timers take a length; reminders and alarms take a local ISO time (reminders also "in N minutes").
+  Code refuses past times and anything over a year ahead. DAS reads the time back, so a wrong guess
+  is heard at once. Alternative: a date-parsing library (no Malayalam).
+
+**Windows notification buttons: checked, not used**
+
+- Electron 45 does list `button` actions for Windows (not only macOS). But its tutorial says Windows
+  toasts need a Start Menu shortcut with an AppUserModelID (and activator CLSID), which DAS, run as
+  unpackaged `electron.exe`, does not have. So no toast buttons, and the notification is the tray
+  balloon DAS already used for start errors; clicking it opens DAS with the Stop / Snooze bar.
+  This was decided from the documentation; buttons were not tried on this PC.
+
+**Bundles and tokens**
+
+- All 13 new tools are in both bundles (basic 10 -> 23 schemas, full 15 -> 28). **Estimates** from
+  size, not yet measured: basic about 630 -> 1,420 tokens, full 1,131 -> 1,910; the system prompt
+  grows by about 150-200 tokens (the reminder and time rules). Cached tokens do not count towards
+  Groq's limits, but a cold cache now costs more.
+- `tests/test_bundles.py` pins a hash of each bundle.
+
+**Choices made without asking (small, easy to change)**
+
+- Things due at the same moment ring together; one "stop" stops all. Something due during a
+  conversation rings when that reply ends.
+- A reminder is chimed and said once. It can be snoozed only while it is being said.
+- Interrupting the "You missed ..." sentence counts as told; if it could not be spoken, it is not.
+- The window pops up for a ring only if "Pop up when DAS wakes" is on. The orb shows "speaking".
+- `set_alarm` takes a clock time (with `ampm`, maybe "unknown") or `in_minutes`.
+- "Set volume to N" also unmutes.
+- A repeating item is a series that moves on; each time it comes due, a one-off copy is rung,
+  snoozed or missed. After days with the PC off, only the latest miss is reported.
+- Saved notes go to the model wrapped as DATA, so a local action after listing them asks first.
+- An error that quotes a refused tool call is logged without its text.
+- New files are in `backend/storage/` (database), `scheduler.py`, `ring.py`, `alert_text.py`.
+
+**Known limits**
+
+- Alarms ring only while the PC is awake and DAS is running. DAS cannot wake the PC.
+- If DAS is force-killed during a ring, the raised volume is not put back.
+- Windows 11's Notepad usually keeps unsaved text and closes without asking.
+- If a note request is answered without any note tool being called, its words are logged.
+- The Malayalam fixed sentences (ring, missed, stopped, snoozed) need a native check.
+- Wake word detection while the alarm plays is **untested** until the voice test.
+
+### Alarms ask "morning or evening?" (2026-12-03)
+
+**Decisions (Alphin's)**
+- If an alarm request has no AM / PM and no part of the day, DAS asks "7 in the morning or the
+  evening?" before setting it. Reminders keep "next occurrence, then read it back".
+- DAS listens for the answer at once (no wake word). Accepted: morning, evening, night, AM, PM,
+  രാവിലെ, വൈകുന്നേരം, വൈകിട്ട് (also spelled വൈകീട്ട്), രാത്രി. Unclear twice: nothing is set and DAS says "I didn't set the alarm."
+  Alternative: say the wake word again and let the model set it (a second Groq request, and a reply
+  without the wake word would be ignored).
+- The listening is one helper, `turn.listen_short`, shared with spoken approvals and meant for
+  Block 2c's conversation mode. The question itself is `Turn.ask_short`.
+
+**How**
+- Code decides from your words (`backend/tools/alarm_time.py`).
+- Not asked: "in 2 hours", a 24-hour time ("19:30"), noon / night / afternoon, ഉച്ച, പുലർച്ചെ.
+- "Good morning" does not count; "am" counts only after a time ("I am..." does not).
+- With no day named, the next such time is used; a named day, or a date 2+ days ahead, is kept.
+- Giving up needs no second LLM request.
+
+**Choices made without asking**
+- On a Malayalam turn the question, retry and "I didn't set the alarm" are in Malayalam.
+- Spellings of the listed answers are accepted ("a.m.", "മോർണിംഗ്", "പി എം").
+- "9 at night" is 9 PM; "2 at night" is 2 AM.
+- If DAS had asked "What time?", an AM / PM or day said in that earlier alarm request still counts.
+
+Not tried by voice or with the live model.
+
+## Block 2: fixes after the first voice test (2026-12-03)
+
+**1. Prompt cache misses.** Compared consecutive requests offline: model, tools and system prompt
+are byte-identical across turns and processes; the first difference is where the previous time note
+was, after the history. At 16:07-16:14 even the second request of one turn, which only adds to the
+first, showed `cached 0`, so those misses were not caused by our bytes. Groq documents hits as not
+guaranteed. **No cause found on our side.** One real moving byte was fixed (after 12 messages the
+history dropped one old message every turn; now cut to 6 in one go), and each request now logs a
+prefix id and its cached tokens. Still true: a reply over 400 characters is shortened once.
+
+**2. The model asked AM / PM itself.** Cause: the tool's spoken question was saved in history as
+DAS's own words with no tool call, and the model copied it (3 of 4 later tries). The question is no
+longer kept. Approval questions and "Please say yes or no." are left out of history the same way
+(Alphin's decision; no model had been seen copying them). `set_alarm` also takes `time` + `ampm` ("am" / "pm" / "unknown"), so there is nothing to
+ask. Your words decide, not the model's `ampm`. Not yet checked with the real model.
+
+**3. Double confirmation.** Words before a pc / reminders / notes / system tool are dropped (small
+route, whose first reply is already held back) and the prompt says to confirm once. Alternative:
+speak the tool's own text and skip the second request (English only). The big route relies on the
+prompt alone.
+
+**4. Traceback on restart.** The app closed while DAS was still loading. Now logged as "Stopped.".
+
+**5. Alarm lost after a ring (Alphin's rule).** For alarms and timers the first listen after the
+wake word accepts only stop / snooze N; unclear asks "Stop or snooze?" once; still unclear snoozes 10
+minutes. The item stays "ringing" until then, so a crash or shutdown cannot lose it. A reminder keeps
+the old behaviour (it is said once; what follows is a normal request).
+
+**6. Wrong time from "2 minutes from now, PM".** `set_alarm` takes `in_minutes`; code adds it. A
+clock time for a length of time (or minutes for a clock time) is refused and the model calls again.
+If the result is outside what your words allow ("PM", but it lands in the morning), DAS asks.
+
+**Orb levels (confirmed in code).** `Assistant.state` only followed the voice loop's own states, so
+speech and approval levels were sent as zero. `Assistant.send` now records every state sent.
+
+**Held until Alphin says "quota reset, run step 6"** (`-k block2`, 16 requests, then the full eval):
+item 2 (English, Malayalam, and after an earlier alarm) and item 6 (`in_minutes`), with real models.
+
+## Block 2: step 6 live checks (2026-12-04)
+
+- Live Block 2 tests: 15 of 16 passed. Failed: "Every Monday at 8 PM remind me to take out the
+  bins" - the small model called `ask_bigger_model` instead of `set_reminder`. DAS would escalate;
+  the big model's answer to this sentence was not checked.
+- Eval, 1 run, 54 commands: old (38) 100%, block2 (16) 100%, 0 escalations, none unmeasured.
+  Results: `evals/results-2026-12-04-090452.json`.
+- Measured prompt tokens (replaces the estimates above): basic bundle (23 schemas) 2338 for
+  "Hello", about 2360 on average; full bundle (28 schemas) 3156, about 3180 on average.
+- Cache hits in the eval: basic 27 of 40 requests (56,320 of 94,236 prompt tokens), full 3 of 14
+  (9,216 of 44,561).
+
+## Block 2: fixes after the second voice test (2026-12-04)
+
+Voice test passed, with two problems.
+
+**1. Old answers repeated as current.** 09:08:39 the time was said as 9:07 (copied from the
+previous reply, although the time note said 9:08); 09:20:41 the to-dos were "answered" with no
+tool call. Cause: history keeps DAS's replies but not the tool calls behind them.
+
+- `backend/brain/live_state.py`: word lists (English and Malayalam) for time / date, to-dos and
+  notes, reminders / alarms / timers, weather, battery.
+- When you ask how one of these is now, earlier exchanges about that topic are not sent to the
+  model. The stored history is unchanged.
+- The note next to your question says to take the time from it, or names the tool to call.
+- The fixed system prompt says earlier replies are out of date (for follow-ups the word lists do
+  not catch, such as "and now?"). Both bundles' cache starts cold once.
+- Alternatives: a prompt rule only (weak: the model copies what it sees); dropping all history
+  for such questions (breaks follow-ups); forcing the tool with `tool_choice` (a word list is not
+  sure enough to force a call). **So the tool call is asked for, not forced.**
+- Proof: offline tests, and two live calls to `gpt-oss-20b` replaying both cases at 9:36 AM: it
+  said "It is 9:36 AM" and called `list_notes`. The eval was not re-run after the prompt change.
+
+**2. "You missed ..." was not in backend.log.** Now logged as `[DAS] Missed notice (said /
+interrupted / NOT spoken): ...`, with kinds and times; your reminder text is shown as
+"(text hidden)". Alternative: log it in full, as other reminder replies are.

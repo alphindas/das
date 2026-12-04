@@ -5,16 +5,24 @@ Groq: building the messages, moving down the model chain on a rate limit, throwi
 bad first reply from the small model, and counting tokens.
 """
 
+import hashlib
+import json
+
 import groq
 from groq import Groq
 
 from backend import config
 from backend.brain import router
+from backend.brain.live_state import without_old_answers
 from backend.brain.prompts import build_system_prompt, build_time_note
 from backend.brain.sentences import SentenceSplitter, ThinkFilter
 from backend.errors import BUSY_TEXT, RATE_LIMIT_TEXT
 
-HISTORY_MESSAGES = 12
+HISTORY_MESSAGES = 12                       # never send more history than this...
+HISTORY_KEEP = 6                            # ...and when it is full, cut down to this in one go
+# Tools that finish at once: whatever the model says BEFORE calling them is dropped, so you
+# hear one confirmation, not two.
+QUIET_GROUPS = ("pc", "reminders", "notes", "system")
 OLD_REPLY_CHARS = 400                       # older replies of DAS are cut to this
 MAX_ROUNDS = config.MAX_TOOL_CALLS + 3      # a safety net; the tool limit normally ends it first
 SHORT_WAIT_SECONDS = 5                      # a per-minute limit this short is simply waited out
@@ -29,6 +37,7 @@ LIMIT_NOTE = (
 class Agent:
     limits = None       # which models have used up their day (router.Limits)
     last_turn = None    # route, model and token counts of the latest turn, for the logs
+    history_start = 0   # the first message of the history that is still sent
 
     def __init__(self, limits=None):
         # max_retries=0: the SDK would otherwise sit and retry a rate limit by itself.
@@ -46,10 +55,24 @@ class Agent:
         if text:
             self.history.append({"role": "assistant", "content": text})
 
+    def _recent(self):
+        """The history to send. Its first message stays the same for several turns: dropping
+        one old message every turn would change the request's beginning every time, and
+        Groq's prompt cache only reuses an unchanged beginning."""
+        if self.history_start > len(self.history):
+            self.history_start = 0                       # the history was cleared
+        if len(self.history) - self.history_start > HISTORY_MESSAGES:
+            start = len(self.history) - HISTORY_KEEP
+            while start < len(self.history) - 1 and self.history[start]["role"] != "user":
+                start += 1
+            self.history_start = start
+        return self.history[self.history_start:]
+
     def _messages(self, route):
         """Fixed system prompt, short history, then the date and time, then the question.
         The part that changes comes last, so the part before it can be cached."""
-        recent = self.history[-HISTORY_MESSAGES:]
+        # old answers about how things are now are left out when you ask again
+        recent = without_old_answers(self._recent())
         trimmed = []
         for number, message in enumerate(recent):
             text = message["content"]
@@ -103,6 +126,7 @@ class Agent:
             hold = route == router.SMALL and use_tools and rounds == 0
             schemas = executor.schemas(route) if use_tools else None
             problem, text, calls = None, "", []
+            before = (stats["prompt_tokens"], stats["cached_tokens"])
             try:
                 stream = self._open_stream(route, messages, schemas, cancel, stats)
                 if stream is None:
@@ -117,6 +141,8 @@ class Agent:
                         return
                     problem = router.check_first_reply(text, calls, executor)
                     if problem is None:
+                        if calls and all(executor.tools[c["name"]].group in QUIET_GROUPS for c in calls):
+                            held, text = [], ""      # "Setting a timer." + "Timer set." -> only the second
                         yield from held
                 else:
                     text, calls = yield from reader
@@ -135,6 +161,10 @@ class Agent:
                         return
                     print("[DAS] Groq refused a tool call before any tool ran; asking once more.")
                     continue
+
+            if stats["prompt_tokens"] > before[0]:      # one line per request, to see cache misses
+                print(f"[DAS] tokens: prompt {stats['prompt_tokens'] - before[0]}, "
+                      f"cached {stats['cached_tokens'] - before[1]}")
 
             if problem:
                 print(f"[DAS] router: escalated to the big model: {problem}")
@@ -161,6 +191,9 @@ class Agent:
                     return
                 result = executor.run_call(call["name"], call["arguments"], ctx, cancel)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+
+            if ctx.end_reply and len(calls) == 1:
+                return          # DAS already said it ("I didn't set the alarm."): no LLM needed
 
             if ctx.limit_hit:
                 # No more tools: one last answer that says we stopped, and why.
@@ -205,7 +238,7 @@ class Agent:
                 stats["model"] = model                      # the latest one asked
                 if model not in stats["models"]:
                     stats["models"].append(model)
-                print(f"[DAS] model: {model} ({route} route)")
+                print(f"[DAS] model: {model} ({route} route, prefix {_prefix_id(messages, schemas)})")
                 return stream
         return None
 
@@ -253,6 +286,13 @@ class Agent:
         for number, call in enumerate(calls):
             call["id"] = call["id"] or f"call_{number}"
         return "".join(said), calls
+
+
+def _prefix_id(messages, schemas):
+    """A short fingerprint of what should be the same on every turn (system prompt and tools).
+    Same fingerprint but "cached 0" means the miss was not caused by our request."""
+    fixed = json.dumps([messages[0]["content"], schemas], ensure_ascii=False)
+    return hashlib.sha256(fixed.encode()).hexdigest()[:8]
 
 
 def _drain(generator):

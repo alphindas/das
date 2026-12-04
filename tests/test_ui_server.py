@@ -229,3 +229,27 @@ def test_gate_ids_are_unique():
         gate.request("x", timeout=0.01)
     ids = [m["id"] for m in sent if m["type"] == "approval"]
     assert len(set(ids)) == 3
+
+
+def test_alert_buttons_and_what_a_new_window_is_told(tmp_path):
+    pressed = []
+    srv = UiServer(on_approve=lambda i, ok: None, waiting_approvals=lambda: [],
+                   get_levels=lambda: (0.0, 0.0), dev=False, token_path=tmp_path / "ws_token", port=0,
+                   on_alert_action=lambda i, action: pressed.append((i, action)),
+                   get_alerts=lambda: [{"type": "missed", "items": []}])
+    srv.start()
+
+    async def go():
+        ws = await login(srv)
+        got = [json.loads(await ws.recv()) for _ in range(3)]
+        for message in ({"id": "a1", "action": "stop"}, {"id": "a1", "action": "delete"},
+                        {"id": 5, "action": "stop"}, {"id": "a1", "action": "snooze"}):
+            await ws.send(json.dumps({"type": "alert_action", **message}))
+        await asyncio.sleep(0.3)
+        await ws.close()
+        return got
+    try:
+        assert run(go())[2] == {"type": "missed", "items": []}
+        assert pressed == [("a1", "stop"), ("a1", "snooze")]
+    finally:
+        srv.stop()

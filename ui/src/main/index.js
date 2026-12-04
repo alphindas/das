@@ -20,6 +20,7 @@ import { readBackendToken, tokenFilePath } from './token'
 import { createDasIcon } from './icon'
 import { BackendProcess } from './backend'
 import { loginItemFor } from './login-item'
+import { balloonForAlert, balloonForMissed } from './notices'
 
 // The built UI is served from app://das instead of file://.
 // That gives it its own Origin, which the backend can check. A web page cannot
@@ -37,6 +38,7 @@ let backend = null // the Python backend we start and watch (production only)
 let backendStatus = { state: 'stopped', message: '' }
 let backendStopped = false // set once the backend has been stopped during quit
 let poppedByWake = false // the window was opened by "Hey DAS", so hide it again afterwards
+const shownMissed = new Set() // missed reminders already shown in a notification
 
 // Opened by Windows at login: stay in the tray, no window.
 const startHidden = process.argv.includes('--hidden')
@@ -260,6 +262,7 @@ function createTray() {
   tray = new Tray(createDasIcon())
   tray.setToolTip('DAS')
   tray.on('click', toggleWindow)
+  tray.on('balloon-click', showWindow) // a reminder or alarm notification was clicked
   refreshTrayMenu()
 }
 
@@ -318,7 +321,29 @@ function onOrbState(state) {
   }
 }
 
+// A reminder or alarm is ringing: a notification, and the window pops up like on wake.
+function onAlert(alert) {
+  const balloon = balloonForAlert(alert)
+  if (!balloon) return
+  tray?.displayBalloon({ iconType: 'info', noSound: true, ...balloon }) // DAS rings by itself
+  if (showOnWake && mainWindow && !mainWindow.isVisible()) {
+    mainWindow.showInactive()
+    poppedByWake = true
+  }
+}
+
+function onMissed(items) {
+  const balloon = balloonForMissed(items, shownMissed)
+  if (balloon) tray?.displayBalloon({ iconType: 'info', ...balloon })
+}
+
 function registerIpc() {
+  ipcMain.on('app:alert', (event, alert) => {
+    if (isFromOurUi(event)) onAlert(alert)
+  })
+  ipcMain.on('app:missed', (event, items) => {
+    if (isFromOurUi(event)) onMissed(items)
+  })
   ipcMain.on('window:minimize', (event) => {
     if (isFromOurUi(event)) mainWindow?.minimize()
   })

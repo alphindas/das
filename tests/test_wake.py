@@ -122,7 +122,7 @@ def test_speaker_is_closed_whenever_dass_waits_for_the_wake_word(monkeypatch):
     assistant.agent = assistant.wake = assistant.vad = None
     open_while_waiting = []
 
-    def fake_wait(model, mic):
+    def fake_wait(model, mic, interrupt=None):
         open_while_waiting.append(assistant.player.is_open())
         return 5.0
 
