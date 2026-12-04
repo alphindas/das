@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from backend import config
+from backend.brain.prompts import is_translation
 from backend.tools.base import ToolError, validate_args
 from backend.tools.registry import ASK_BIGGER
 
@@ -60,6 +61,7 @@ BIG_ENGLISH = {
                           r"appointments?|events?|reply|am i free",
     "message word": r"whats ?app|message|text (to )?\w+ (that|saying)",
     "job word": r"jobs?|resume|recruiter|cover letter",
+    "read aloud": r"read .{0,40}(?:aloud|out loud)|read (?:it|that|this) out",
     "several steps": r"and then|after that|then (open|send|search|read|add|copy|take)|"
                      r"and (also )?(open|send|search|read|add|copy|take|tell|email|mail)",
 }
@@ -81,6 +83,8 @@ def pick_route(text):
     for reason, stems in BIG_MALAYALAM.items():
         if any(stem in lowered for stem in stems):
             return BIG, reason
+    if is_translation(text):
+        return BIG, "translation"       # the big model's Malayalam is better
     if len(lowered.split()) > LONG_REQUEST_WORDS:
         return BIG, "long request"
     return SMALL, "simple request"

@@ -52,3 +52,11 @@
 {"id": 52, "text": "Close Notepad", "expected": "close_app", "lang": "en", "set": "block2"}
 {"id": 53, "text": "How much battery is left?", "expected": "system_info", "lang": "en", "set": "block2"}
 {"id": 54, "text": "ശബ്ദം 50 ശതമാനം ആക്കൂ", "expected": "volume", "lang": "ml", "set": "block2"}
+{"id": 55, "text": "What is 18 percent of 2450?", "expected": "calculate", "lang": "en", "set": "block2b"}
+{"id": 56, "text": "What's 245 times 38?", "expected": "calculate", "lang": "en", "set": "block2b"}
+{"id": 57, "text": "How many cents is 2 acres?", "expected": "convert", "lang": "en", "set": "block2b"}
+{"id": 58, "text": "How much is 100 dirhams in rupees?", "expected": "convert", "lang": "en", "set": "block2b"}
+{"id": 59, "text": "10 കിലോമീറ്റർ എത്ര മൈൽ ആണ്?", "expected": "convert", "lang": "ml", "set": "block2b"}
+{"id": 60, "text": "Translate 'where is the bus stand' to Malayalam", "expected": "none", "lang": "en", "set": "block2b"}
+{"id": 61, "text": "What does നന്ദി mean?", "expected": "none", "lang": "ml", "set": "block2b"}
+{"id": 62, "text": "Read my latest email aloud", "expected": "list_emails", "lang": "en", "set": "block2b"}

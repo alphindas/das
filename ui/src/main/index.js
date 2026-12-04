@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   Menu,
   Tray,
+  globalShortcut,
   ipcMain,
   net,
   powerMonitor,
@@ -21,6 +22,7 @@ import { createDasIcon } from './icon'
 import { BackendProcess } from './backend'
 import { loginItemFor } from './login-item'
 import { balloonForAlert, balloonForMissed } from './notices'
+import { cleanHotkey, registerHotkey, DEFAULT_HOTKEY } from './hotkey'
 
 // The built UI is served from app://das instead of file://.
 // That gives it its own Origin, which the backend can check. A web page cannot
@@ -51,6 +53,9 @@ const PROJECT_DIR = resolve(process.env.DAS_PROJECT_DIR || resolve(app.getAppPat
 let demoMode = process.argv.includes('--demo')
 let alwaysOnTop = false
 let showOnWake = false // pop the window up when DAS wakes (a setting, off by default)
+let speakTyped = false // say the replies to typed requests out loud (off by default)
+let hotkey = DEFAULT_HOTKEY // opens DAS with the cursor in the text box
+let hotkeyOk = true // false: another program has the key
 
 // Must run before the app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -68,6 +73,8 @@ function loadSavedSettings() {
     const saved = JSON.parse(readFileSync(settingsPath(), 'utf8'))
     alwaysOnTop = saved.alwaysOnTop === true
     showOnWake = saved.showOnWake === true
+    speakTyped = saved.speakTyped === true
+    hotkey = cleanHotkey(saved.hotkey)
   } catch {
     // First run, or a damaged file: keep the defaults.
   }
@@ -76,7 +83,8 @@ function loadSavedSettings() {
 function saveSettings() {
   try {
     mkdirSync(app.getPath('userData'), { recursive: true })
-    writeFileSync(settingsPath(), JSON.stringify({ alwaysOnTop, showOnWake }, null, 2))
+    const values = { alwaysOnTop, showOnWake, speakTyped, hotkey }
+    writeFileSync(settingsPath(), JSON.stringify(values, null, 2))
   } catch (error) {
     console.error('Could not save settings:', error.message)
   }
@@ -105,6 +113,9 @@ function getSettings() {
     demo: demoMode,
     alwaysOnTop,
     showOnWake,
+    speakTyped,
+    hotkey,
+    hotkeyOk,
     autoStart: app.getLoginItemSettings(loginItem()).openAtLogin,
     autoStartAvailable: autoStartAvailable()
   }
@@ -123,6 +134,13 @@ function changeSetting(key, value) {
   } else if (key === 'showOnWake') {
     showOnWake = on
     saveSettings()
+  } else if (key === 'speakTyped') {
+    speakTyped = on
+    saveSettings()
+  } else if (key === 'hotkey') {
+    hotkey = cleanHotkey(value)
+    applyHotkey()
+    saveSettings()
   } else if (key === 'autoStart') {
     if (on && !autoStartAvailable()) return
     app.setLoginItemSettings({ ...loginItem(), openAtLogin: on })
@@ -132,6 +150,17 @@ function changeSetting(key, value) {
 
   refreshTrayMenu()
   mainWindow?.webContents.send('settings:changed', getSettings())
+}
+
+// ---------- global hotkey ----------
+
+function onHotkey() {
+  showWindow()
+  mainWindow?.webContents.send('input:focus')
+}
+
+function applyHotkey() {
+  hotkeyOk = registerHotkey(globalShortcut, hotkey, onHotkey)
 }
 
 // ---------- window ----------
@@ -419,6 +448,7 @@ if (autostartArg) {
     registerIpc()
     createWindow()
     createTray()
+    applyHotkey()
     startBackend()
 
     // After the PC wakes up: the page reconnects at once, and a backend that had given up
@@ -428,6 +458,8 @@ if (autostartArg) {
       backend?.retryIfGaveUp()
     })
   })
+
+  app.on('will-quit', () => globalShortcut.unregisterAll())
 
   // Quit (tray): stop the backend first (it removes its token file), then really exit.
   app.on('before-quit', (event) => {

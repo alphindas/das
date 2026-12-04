@@ -41,6 +41,7 @@ class Tool:
     # None = no clear answer, so nothing is done.
     clarify: Callable = None
     wants_lang: bool = False        # True: func also gets lang="ml-IN" / "en-IN", the language you spoke
+    wants_ctx: bool = False         # True: func also gets ctx=ToolContext, so it can speak text itself
 
     def __post_init__(self):
         assert self.risk in RISKS, self.risk
@@ -58,8 +59,9 @@ class Tool:
 def validate_args(schema, args):
     """Check the model's arguments against the schema. Raises ToolError with a
     message the model can use to try again. Handles only what our tools use:
-    string, integer, enum, required, no extra keys, and ["string", "null"] for an
-    optional argument that may come as null (a null is dropped)."""
+    string, integer, number, enum, required, no extra keys, ["string", "null"] for an
+    optional argument that may come as null (a null is dropped), and ["number", "string"]
+    for a value that may come either way."""
     if not isinstance(args, dict):
         raise ToolError("Arguments must be a JSON object.")
     properties = schema.get("properties", {})
@@ -77,11 +79,14 @@ def validate_args(schema, args):
     for key, value in list(args.items()):
         rule = properties[key]
         kind = rule.get("type")
-        if isinstance(kind, list):          # ["string", "null"]
-            if value is None:
+        if isinstance(kind, list):          # ["string", "null"] or ["number", "string"]
+            if value is None and "null" in kind:
                 del args[key]               # same as leaving it out
                 continue
-            kind = next(k for k in kind if k != "null")
+            kinds = [k for k in kind if k != "null"]
+            kind = "string" if isinstance(value, str) and "string" in kinds else kinds[0]
+        if kind == "number" and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+            raise ToolError(f"'{key}' must be a number.")
         if kind == "string" and not isinstance(value, str):
             raise ToolError(f"'{key}' must be a string.")
         if kind == "integer" and (not isinstance(value, int) or isinstance(value, bool)):

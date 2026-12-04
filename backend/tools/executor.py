@@ -35,6 +35,10 @@ class ToolContext:
         self.earlier_text = ""                    # your request before it, if DAS answered with a question
         self.ask_short = None                     # ask a short question by voice (set by Turn)
         self.end_reply = False                    # DAS has said all there is to say: no more LLM
+        self.speak = None                         # say one fixed line (set by Turn)
+        self.read_aloud = None                    # say a long text in parts (set by Turn)
+        self.say_after = None                     # a line DAS adds after the model's reply (set by Turn)
+        self.talk_ms = 0.0                        # time a tool spent talking: not tool time
 
 
 class Executor:
@@ -111,13 +115,19 @@ class Executor:
         ctx.set_state("tool", tool.icon)
         began = time.perf_counter()
         failed = False
+        extra = {}
+        if tool.wants_lang:
+            extra["lang"] = ctx.lang
+        if tool.wants_ctx:
+            extra["ctx"] = ctx
+        ctx.talk_ms = 0.0
         try:
-            output = tool.func(**args, **({"lang": ctx.lang} if tool.wants_lang else {}))
+            output = tool.func(**args, **extra)
         except ToolError as e:
             output, failed = ERROR_STATE_NOTE + str(e), True
         except Exception as e:              # a bug in a tool must not kill the turn
             output, failed = ERROR_STATE_NOTE + f"the tool crashed ({type(e).__name__}).", True
-        ms = (time.perf_counter() - began) * 1000
+        ms = max(0.0, (time.perf_counter() - began) * 1000 - ctx.talk_ms)
 
         warning = ""
         if tool.untrusted_output and not failed:

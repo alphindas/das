@@ -26,6 +26,13 @@ function ComingLater({ label, children }) {
   )
 }
 
+const HOTKEY_CHOICES = [
+  ['Control+Alt+Space', 'Ctrl + Alt + Space'],
+  ['Control+Alt+Shift+Space', 'Ctrl + Alt + Shift + Space'],
+  ['Control+Alt+Enter', 'Ctrl + Alt + Enter'],
+  ['off', 'Off']
+]
+
 export default function Settings({ settings, onClose }) {
   const set = (key) => (value) => window.das.setSetting(key, value)
 
@@ -65,6 +72,33 @@ export default function Settings({ settings, onClose }) {
             checked={settings.autoStart}
             disabled={!settings.autoStartAvailable && !settings.autoStart}
             onChange={set('autoStart')}
+          />
+        </section>
+
+        <section className="panel-section">
+          <h2>Typing</h2>
+          <label className="setting">
+            <span>
+              Hotkey
+              <small>
+                {settings.hotkeyOk
+                  ? 'Opens DAS with the cursor in the text box. Esc hides it.'
+                  : 'Another program has this key. Pick another one.'}
+              </small>
+            </span>
+            <select value={settings.hotkey} onChange={(event) => set('hotkey')(event.target.value)}>
+              {HOTKEY_CHOICES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Toggle
+            label="Speak replies to typed requests"
+            hint="Off: typed requests are answered on screen only."
+            checked={settings.speakTyped}
+            onChange={set('speakTyped')}
           />
         </section>
 

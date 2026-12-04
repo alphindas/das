@@ -994,3 +994,108 @@ tool call. Cause: history keeps DAS's replies but not the tool calls behind them
 **2. "You missed ..." was not in backend.log.** Now logged as `[DAS] Missed notice (said /
 interrupted / NOT spoken): ...`, with kinds and times; your reminder text is shown as
 "(text hidden)". Alternative: log it in full, as other reminder replies are.
+
+## Block 2b, group A: typing, maths, translate, mail aloud (2026-12-04)
+
+**State:** built, unit tests pass (fake models only), token counts measured, voice test passed except
+two items (below, now changed), eval run. Ready to commit.
+
+**Decisions (Alphin's)**
+
+- Replies to typed requests are **not spoken** by default.
+- No separate eval before 2b; group A's eval is the new baseline.
+- Mail that looks like an OTP / verification code / "do not share" message is never read aloud:
+  "It looks like a security code, so I won't read it aloud."
+- "continue" while reading mail needs no wake word (`listen_short`).
+- A typed, silent request that needs "morning or evening?" shows **Morning / Evening buttons**
+  (not "type it again"). They have their own answer (`choose`): mapping them to Approve / Cancel
+  would turn a timeout into "evening". A Cancel button was added next to them; without it an
+  unwanted question blocks DAS for 60 s.
+- For group C: announcements use the Piper voice; if the notification listener is refused, **no**
+  reading of Windows' notification database (it holds every app's notifications, OTPs included):
+  announcements are dropped from 2b.
+
+**Decisions (from the approved plan)**
+
+- Hotkey Ctrl+Alt+Space. Not Ctrl+Space (Windows' input method switch, VS Code's suggestions); not
+  Ctrl+Alt+letter (AltGr on Malayalam InScript).
+- Maths: `ast` walk with an allow-list, never `eval`; exponent up to 100, results up to 1e100.
+  lakh / crore are worked out in code. "cent" is the land measure.
+- Money: open.er-api.com (no key, has the Gulf currencies; Frankfurter does not). Kept until its
+  next update, at least 12 h; offline up to 7 days old, with the date; else DAS says it cannot.
+- Translation: the LLM on the big route (no extra cost), not Sarvam Translate.
+- Mail aloud: code cleans and speaks it; the model never sees it. 1,500 characters per part
+  (about Rs 4.5 of speech at most).
+
+**Choices made without asking (small, easy to change)**
+
+- The security-code rule also covers summaries and the mail list: the subject and text of such a
+  mail never reach the model. It needs a code phrase AND something like a code, and leans towards
+  not reading (a bank footer next to a phone number can be refused).
+- The hotkey can be changed to one of three keys, or off (not recorded from the keyboard).
+- Barge-in in a silent turn is by wake word only, and off while a card is waiting. The "you missed..." notice waits
+  for a spoken turn. At most 3 typed requests wait while DAS is busy.
+- The voice for each sentence now follows its script (needed for translations), also in ordinary
+  replies. Sentences in other scripts are shown only. Other Latin-script languages (French...) are
+  read by the English voice.
+- `convert` accepts the value as a number or as words; `validate_args` learned both.
+- Money requests are not "sends_out": only the word USD leaves the PC.
+- **Measured** prompt tokens for "Hello" (2 live calls, 2026-12-04): basic bundle (25 schemas)
+  2,338 -> 2,632 (+294); full bundle (30 schemas) 3,156 -> 3,516 (+360). Both prompt caches start
+  cold once.
+
+**Known limits**
+
+- An approval raised while the window is hidden in a silent turn waits 60 s, then counts as no.
+- The Malayalam fixed lines (continue, security code) and button labels need a native check.
+- Cleaning of quoted text and footers is by patterns; some mails will read more than needed, or
+  stop early.
+
+### Group A voice test: two problems (2026-12-04)
+
+Everything else in the voice test passed.
+
+**1. The exchange-rate date was not said.** The small model dropped it ("100 dirhams is about
+2,534.71 rupees."). Now `convert` gives the date line to the turn (`ctx.say_after`) and DAS says it
+after the model's reply, whatever the model wrote. It is not kept in history. Alternative: the tool
+speaks the whole answer and ends the reply (it would cut off a multi-step request). Not covered: if
+the model answers a repeated question from history without calling `convert`, there is no date.
+
+**2. "What does നന്ദി mean?" was answered about Sanskrit and Tamil.** Speech-to-text detected
+en-IN and wrote "Nandi" / "nandhi".
+
+- Sarvam's docs: `saaras:v4` takes `mode`: `transcribe` (default), `translate`, `verbatim`,
+  `translit`, `codemix` ("English words in English and Indic words in native script"). They do not
+  say what script a single Malayalam word gets in a mostly English clip, so it must be tried with
+  real audio. **STT settings not changed** (Alphin decides).
+- Prompt rule added: a Malayalam word may arrive in English letters; give its Malayalam meaning
+  first.
+- Live proof (2 calls, `gpt-oss-120b`): **not fixed.** Fresh "What does Nandi mean?": connected it
+  to നന്ദി, but answered in Malayalam although asked in English. With the earlier wrong answer in
+  history, 'What does "nandhi" mean?': still said Tamil "smile". **Open.**
+
+### The two problems, second round (2026-12-04)
+
+- **Rate date, the remaining gap:** a repeated money question could be answered from history
+  without calling `convert`, so with no date. "money" is now a live topic (`live_state.py`): the
+  earlier exchanges are not sent and a note says to call `convert`. Not covered: a follow-up such
+  as "and 200?".
+- **Malayalam words in English letters:** the system-prompt rule was not enough. Now
+  `brain/meanings.py` puts a line next to the question: for 14 common words (nandi, sheri, venda,
+  kollam...) it states the Malayalam and the meaning; for other words it says to try Malayalam
+  first. Earlier "what does X mean" exchanges are not sent, so a wrong answer cannot be copied.
+  Alternative: Sarvam `mode=codemix` (not tried; STT settings unchanged). **Unit-tested only: the
+  two live proof calls did not run.**
+- **Eval runner:** a daily limit now stops the run at once and says how far it got (before, it
+  carried on while the other model still answered).
+
+### Group A eval (62 commands, 1 run, `evals/results-2026-12-04-110810.json`)
+
+**60/62 (97%).** The 54 earlier commands: 53/54 (that morning, before Group A: 54/54). The 8 new:
+7/8. One escalation (#11, badly formed tool call). No daily limit hit.
+
+- #23 "What is two plus two?": expected no tool, got `calculate`. This follows the new rule "call
+  calculate for any arithmetic"; the expected value in `commands.jsonl` is not yet changed.
+- #57 "How many cents is 2 acres?": expected `convert`, got `web_search` (small model). A real
+  miss, not yet fixed.
+

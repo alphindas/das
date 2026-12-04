@@ -191,6 +191,8 @@ types and unknown states.
 |---|---|
 | `{"type":"auth","token":"..."}` | Must be first |
 | `{"type":"approve","id":"...","ok":true}` | The button the user pressed |
+| `{"type":"text","text":"...","speak":false}` | A typed request (see "Block 2b, group A") |
+| `{"type":"choose","id":"...","value":"morning"}` | A choice button. Only a value that was offered counts |
 | `{"type":"settings","values":{...}}` | **Not sent by the UI yet.** The backend accepts and ignores it. Reserved for wake sensitivity, voice, language and mic |
 
 ### Approvals and the dev test
@@ -509,3 +511,36 @@ Status of an item: `pending -> ringing -> done`, or `missed -> told`; also `canc
 | `tools/pc.py` | `volume` also sets an exact percent (`audio/system_volume.py`, pycaw) |
 
 `Tool.must_ask(args)` makes a call ask for a yes; `Tool.wants_lang` passes the spoken language.
+
+## Block 2b, group A: typing, sums, reading mail aloud
+
+### Typed requests
+UI to backend: `{"type":"text","text":"...","speak":false}` (1 to 2,000 characters; `speak` must be
+`true` to be spoken). The voice loop stops waiting for the wake word, shows the user caption and
+runs a normal `Turn`. With `speak` false the turn is **silent**: sentences go straight to the
+captions, no speech or speaker is used, and approvals are answered with the buttons only.
+
+A short question in a silent turn ("morning or evening?") is an `approval` message with
+`choices: [{"value","label"}]`; the card shows those buttons and Cancel. It ends with
+`approval_resolved` (with `choice` if one was pressed). A yes/no answer, Cancel or 60 s without
+an answer picks nothing, so nothing is set.
+The language is Malayalam if the text has Malayalam letters, else English.
+
+The global hotkey (`ui/src/main/hotkey.js`, default Ctrl+Alt+Space) shows the window and puts the
+cursor in the text box; Esc hides DAS.
+
+### Sums and conversions (`tools/calc.py`)
+`calculate` walks an `ast` tree with an allow-list (never `eval`). `convert` uses fixed unit tables,
+and for money open.er-api.com, cached in `data/fx_rates.json`.
+
+### Reading mail aloud
+`read_email` with `mode: "aloud"` (`Tool.wants_ctx`): `tools/mail_speech.py` cleans the mail and cuts
+it into parts of about 1,500 characters, and `Turn.read_aloud` queues each part like any reply (the
+wake word interrupts), then asks "continue?" with `listen_short` (no wake word). The model only
+hears "Read aloud". The text is kept out of the history, the final caption, the console and the log.
+`safety/otp.py`: mail that looks like it carries a security code is not read aloud, and its subject
+and text never reach the model.
+
+### Which voice
+Each sentence is spoken with the voice for its own script. A sentence mostly in another script
+(Hindi, Arabic...) is shown, not spoken.

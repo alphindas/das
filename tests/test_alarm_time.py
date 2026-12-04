@@ -51,7 +51,7 @@ def set_alarm(call, said, answer="morning", earlier="", lang="en-IN", **args):
     ctx = ToolContext(lang=lang)
     ctx.earlier_text = earlier
 
-    def ask(question, again, give_up, understand, language):
+    def ask(question, again, give_up, understand, language, choices=None):
         asked.append(question)
         return understand(answer)
     ctx.ask_short = ask

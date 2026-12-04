@@ -25,6 +25,13 @@ contextBridge.exposeInMainWorld('das', {
     return () => ipcRenderer.removeListener('backend:status', listener)
   },
 
+  // The global hotkey was pressed: put the cursor in the text box.
+  onFocusInput: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('input:focus', listener)
+    return () => ipcRenderer.removeListener('input:focus', listener)
+  },
+
   // The PC woke up from sleep.
   onResume: (callback) => {
     const listener = () => callback()

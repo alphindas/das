@@ -5,6 +5,10 @@ anyone can send you an email or a calendar invite, so the executor wraps it as D
 raises the turn's "untrusted" flag.
 Sending an email and creating an event are risk "external": they ALWAYS ask first.
 
+READ ALOUD: read_email with mode "aloud" does not give the mail to the LLM at all. Code
+cleans it (mail_speech.py) and DAS speaks it, in parts. Mail that looks like it carries a
+security code (safety/otp.py) is never read aloud, and its text never reaches the LLM.
+
 PRIVACY
 - Nothing from your mail or calendar is ever printed or logged here. Errors name only the
   kind of problem (and an HTTP status), never a subject, an address or a body.
@@ -30,7 +34,8 @@ from zoneinfo import ZoneInfo
 from googleapiclient.errors import HttpError
 
 from backend import config
-from backend.tools import google_auth
+from backend.safety.otp import looks_like_security_code
+from backend.tools import google_auth, mail_speech
 from backend.tools.base import Tool, ToolError
 from backend.tools.contacts import load_contacts
 
@@ -44,6 +49,9 @@ _NEWLINE = re.compile(r"[\r\n]")
 SELF_WORDS = {"me", "myself", "self", "my self", "my email", "my own email", "my mail", "my gmail",
               "എനിക്ക്", "എനിക്ക് തന്നെ", "എനിക്കു തന്നെ", "എനിക്കുതന്നെ", "ഞാൻ", "എന്റെ", "എന്റെ ഇമെയിൽ"}
 HEADERS = ["From", "Reply-To", "Subject", "Date", "Message-ID", "References"]
+
+CODE_LINE = {"en-IN": "It looks like a security code, so I won't read it aloud.",
+             "ml-IN": "ഇത് ഒരു സെക്യൂരിറ്റി കോഡ് പോലെയുണ്ട്, അതുകൊണ്ട് ഞാൻ ഇത് ഉറക്കെ വായിക്കില്ല."}
 
 
 # ---------- Google calls (the only place that talks to Google) ----------
@@ -100,10 +108,14 @@ def list_emails(query="", max_results=5):
         m = _call(gmail.users().messages().get(userId="me", id=message_id, format="metadata",
                                                metadataHeaders=["From", "Subject", "Date"]))
         headers = m.get("payload", {}).get("headers", [])
+        subject = _one_line(_header(headers, "Subject"), 150)
+        snippet = _one_line(m.get("snippet", ""), 200)
+        if looks_like_security_code(subject, snippet):
+            subject, snippet = "(a security code email)", "(hidden: it looks like a security code)"
         lines.append(f"{number}. id={message_id} | From: {_one_line(_header(headers, 'From'), 120)} | "
                      f"Date: {_one_line(_header(headers, 'Date'), 40)} | "
-                     f"Subject: {_one_line(_header(headers, 'Subject'), 150)}\n"
-                     f"   {_one_line(m.get('snippet', ''), 200)}")
+                     f"Subject: {subject}\n"
+                     f"   {snippet}")
     return "\n".join(lines)
 
 
@@ -141,13 +153,19 @@ def extract_body(payload):
     return text.strip(), attachments
 
 
-def read_email(email_id):
+def read_email(email_id, mode="summary", ctx=None):
     if not _ID.match(email_id):
         raise ToolError("That is not a valid email id. Use an id from list_emails.")
     m = _call(_gmail().users().messages().get(userId="me", id=email_id, format="full"))
     payload = m.get("payload", {})
     headers = payload.get("headers", [])
     body, attachments = extract_body(payload)
+    secret = looks_like_security_code(_header(headers, "Subject"), body)
+    if mode == "aloud":
+        return _read_aloud(headers, body, attachments, secret, ctx)
+    if secret:
+        return (f"From: {_header(headers, 'From')}\n\nThis email looks like it contains a security "
+                "code, so DAS does not read it aloud. Its subject and text are withheld.")
     lines = [f"From: {_header(headers, 'From')}"]
     if _header(headers, "Reply-To"):
         lines.append(f"Reply-To: {_header(headers, 'Reply-To')}")
@@ -157,6 +175,23 @@ def read_email(email_id):
         lines.append(f"Attachments (not opened): {', '.join(attachments[:5])}")
     lines += ["", body or "(no readable text)"]
     return "\n".join(lines)
+
+
+def _read_aloud(headers, body, attachments, secret, ctx):
+    """DAS says the mail itself. The LLM only hears that it was done."""
+    if ctx is None or ctx.read_aloud is None:
+        raise ToolError("Reading aloud is not available here.")
+    ctx.end_reply = True                      # DAS has said all there is to say
+    if secret:
+        ctx.speak(CODE_LINE.get(ctx.lang, CODE_LINE["en-IN"]))
+        return "NOT read aloud: it looks like a security code. The user has been told. Add nothing."
+    name, address = parseaddr(_header(headers, "From"))
+    subject = _one_line(_header(headers, "Subject"), MAX_SUBJECT_CHARS) or "none"
+    intro = f"From {_one_line(name or address, 80) or 'an unknown sender'}. Subject: {subject.rstrip('.')}."
+    if attachments:
+        intro += " It has an attachment." if len(attachments) == 1 else f" It has {len(attachments)} attachments."
+    words = ctx.read_aloud(mail_speech.parts_to_read(intro, body))
+    return f"Read aloud to the user ({words} words). Do not repeat or summarise it."
 
 
 # ---------- sending mail ----------
@@ -384,9 +419,12 @@ TOOLS = [
     ),
     Tool(
         name="read_email", group="mail", risk="read", icon="mail", func=read_email, private=True,
-        description="Read one email in full. The id comes from list_emails.",
+        wants_ctx=True,
+        description=("Read one email in full. The id comes from list_emails. mode 'aloud' when the user "
+                     "wants it read to them word for word: DAS then speaks it itself."),
         parameters={"type": "object", "properties": {
-            "email_id": {"type": "string", "maxLength": 64}}, "required": ["email_id"]},
+            "email_id": {"type": "string", "maxLength": 64},
+            "mode": {"type": "string", "enum": ["summary", "aloud"]}}, "required": ["email_id"]},
         describe=lambda a: "Read an email",
         untrusted_output=True, source=lambda a: "email",
     ),

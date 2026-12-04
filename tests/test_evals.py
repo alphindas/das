@@ -88,9 +88,18 @@ def test_still_rate_limited_is_not_measured_not_a_miss():
 
 
 def test_a_long_retry_after_is_not_waited_for():
-    client, waits = FakeClient([rate_limit_error(3 * 3600)]), []
+    client, waits = FakeClient([rate_limit_error(200)]), []
     assert run_evals.first_tool_choice(client, "check my mail", sleep=waits.append) == run_evals.NOT_MEASURED
     assert waits == []
+
+
+def test_a_daily_limit_stops_at_once_without_trying_another_model(capsys):
+    commands = [{"id": i, "text": "check my mail", "expected": "x"} for i in range(1, 11)]
+    client = FakeClient(["x", "x", rate_limit_error(3 * 3600)])
+    results, stopped = run_evals.collect(client, commands, 1, pause=0, sleep=lambda s: None)
+    assert stopped and client.calls == 3 and results[0][:3] == ["x", "x", run_evals.NOT_MEASURED]
+    out = capsys.readouterr().out
+    assert "DAILY LIMIT" in out and "command #3" in out and "after 2 of 10" in out
 
 
 def test_not_measured_is_never_a_miss_and_does_not_lower_accuracy():
@@ -114,7 +123,7 @@ def test_invalid_only_above_twenty_percent():
 
 def test_collect_stops_when_the_quota_is_gone():
     commands = [{"id": i, "text": "check my mail", "expected": "x"} for i in range(1, 11)]
-    client = FakeClient([rate_limit_error(3 * 3600)] * 50)
+    client = FakeClient([rate_limit_error(200)] * 50)
     results, stopped = run_evals.collect(client, commands, 2, pause=0, sleep=lambda s: None)
     assert stopped and client.calls == run_evals.GIVE_UP_AFTER_IN_A_ROW
     assert all(g == run_evals.NOT_MEASURED for run in results for g in run)

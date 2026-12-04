@@ -1,5 +1,6 @@
 """Questions about how things are NOW: the time, to-dos and notes, reminders and alarms, the
-weather, the battery.
+weather, the battery, exchange rates. Also questions about what a word means: not "now", but an
+earlier wrong answer must not be copied either.
 
 The model copied its own earlier answers to these ("It's 9:07 AM" a minute later; the to-do
 list without reading it). History has no tool calls, so an old answer looks like something
@@ -12,6 +13,15 @@ because endings are glued to the word.
 """
 
 import re
+
+from backend.brain.meanings import asked_word
+
+_CUR = r"(?:dirhams?|dollars?|rupees?|riyals?|pounds?|euros?|dinars?|aed|usd|inr|sar)"
+_KIND = r"(?:indian |us |uae |saudi |british )?"
+# "100 dirhams in rupees", "how many rupees is 100 dirhams". Not "give 500 rupees to Amma", and
+# not "convert that to rupees", which needs the history.
+_MONEY = (rf"\d[\d,.]*[a-z ]{{0,20}}\b{_CUR}\b[a-z ]{{0,12}}\b(?:in|to|into) {_KIND}{_CUR}\b|"
+          rf"\bhow (?:much|many) {_KIND}{_CUR} (?:is|are|for|in) (?:a |one )?\d|\bexchange rate\b")
 
 # topic -> (English pattern, Malayalam stems): the text is ABOUT this topic
 _ABOUT = {
@@ -28,6 +38,7 @@ _ABOUT = {
                 r"\bhumid(?:ity)?\b|\bsunny\b|\bcloudy\b",
                 ("കാലാവസ്ഥ", "മഴ", "താപനില", "ചൂട്")),
     "battery": (r"\bbattery\b|\bcharging\b", ("ബാറ്ററി", "ചാർജ്")),
+    "money": (_MONEY, ("എത്ര രൂപ", "എത്ര ദിർഹം", "എത്ര ഡോളർ", "വിനിമയ നിരക്ക്")),
 }
 
 # "Add milk to my to-dos" is about notes but asks nothing: for these two topics there must
@@ -39,7 +50,7 @@ _ASKING_ENGLISH = (r"\b(?:what|what's|which|any|show|list|read|tell|do i have|ho
 _ASKING_MALAYALAM = ("എന്ത", "ഏത", "എത്ര", "ഉണ്ടോ", "വായിക്ക", "കാണിക്ക", "പറയ", "എപ്പോ")
 
 _TOOLS = {"notes": "list_notes", "reminders": "list_reminders", "weather": "weather",
-          "battery": "system_info"}
+          "battery": "system_info", "money": "convert"}
 
 
 def _plain(text):
@@ -49,8 +60,9 @@ def _plain(text):
 
 def topics_of(text):
     plain = _plain(text)
-    return {topic for topic, (english, malayalam) in _ABOUT.items()
-            if re.search(english, plain) or any(stem in plain for stem in malayalam)}
+    found = {topic for topic, (english, malayalam) in _ABOUT.items()
+             if re.search(english, plain) or any(stem in plain for stem in malayalam)}
+    return found | ({"meaning"} if asked_word(plain) else set())
 
 
 def asked_now(text):

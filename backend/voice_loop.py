@@ -7,6 +7,7 @@ DAS goes straight back to listening (no second wake word needed).
 import queue
 import re
 import secrets
+import threading
 import time
 
 from backend import alert_text, config, ring
@@ -29,6 +30,17 @@ ERROR_SHOW_SECONDS = 2.0     # how long the orb stays in the error state
 MIC_RETRY_SECONDS = 3        # when the microphone cannot be opened (start-up, unplugged)
 WAKING_SECONDS = 0.3         # lets the "waking" flash play; the mic keeps buffering meanwhile
 TEST_PHRASE = "test approval"
+MAX_TYPED_WAITING = 3        # typed requests that can wait while DAS is busy
+
+
+class AnyEvent:
+    """Looks "set" when any of the events is: what wakes DAS from waiting for the wake word."""
+
+    def __init__(self, *events):
+        self.events = events
+
+    def is_set(self):
+        return any(event.is_set() for event in self.events)
 
 
 class Assistant:
@@ -44,6 +56,8 @@ class Assistant:
         self.scheduler = Scheduler(on_missed=self.send_missed)      # started in run()
         self.alert_actions = queue.Queue()                          # Stop / Snooze buttons
         self.current_alert = None                                   # what is ringing now, for the UI
+        self.typed = queue.Queue(maxsize=MAX_TYPED_WAITING)         # (text, speak) from the UI
+        self.typed_event = threading.Event()
 
     # ---------- talking to the UI ----------
     def attach_ui(self, ui):
@@ -96,6 +110,15 @@ class Assistant:
         ringing = self.current_alert
         if ringing and ringing["id"] == alert_id and action in ("stop", "snooze"):
             self.alert_actions.put(action)
+
+    def typed_input(self, text, speak):
+        """Called on the UI server's thread. The voice loop picks it up when it is free."""
+        try:
+            self.typed.put_nowait((text, speak))
+        except queue.Full:
+            print("[DAS] Too many typed requests are waiting; this one was dropped.")
+            return
+        self.typed_event.set()
 
     def set_state(self, name):
         self.state = name
@@ -176,10 +199,13 @@ class Assistant:
         else:
             if self.scheduler.due_event.is_set():
                 return self.ring_now()
+            if not self.typed.empty():
+                return self.respond_typed()
             self.set_state("sleeping")
-            took = wait_for_wake_word(self.wake, self.mic, interrupt=self.scheduler.due_event)
+            took = wait_for_wake_word(self.wake, self.mic,
+                                      interrupt=AnyEvent(self.scheduler.due_event, self.typed_event))
             if took is None:
-                return self.ring_now()
+                return self.ring_now() if self.scheduler.due_event.is_set() else self.respond_typed()
             timer.set("wake", took)
             self.set_state("waking")
             time.sleep(WAKING_SECONDS)
@@ -219,16 +245,36 @@ class Assistant:
         self.send({"type": "caption", "who": "user", "text": text, "lang": lang, "final": True})
         return text, lang, speech_end_at
 
-    def respond(self, timer, text, lang, speech_end_at):
+    def respond_typed(self):
+        """Answer the oldest typed request. Returns (barged_in, preroll)."""
+        self.typed_event.clear()
+        try:
+            text, speak = self.typed.get_nowait()
+        except queue.Empty:
+            return False, None
+        if not self.typed.empty():
+            self.typed_event.set()
+        # There is no speech-to-text to say which language this is: the script decides.
+        lang = "ml-IN" if any("ഀ" <= c <= "ൿ" for c in text) else "en-IN"
+        timer = TurnTimer()
+        timer.extra["typed"] = True
+        self.set_state("thinking")
+        self.send({"type": "caption", "who": "user", "text": text, "lang": lang, "final": True})
+        return self.respond(timer, text, lang, None, typed=True, silent=not speak)
+
+    def respond(self, timer, text, lang, speech_end_at, typed=False, silent=False):
         """Answer one request. Returns (barged_in, preroll)."""
-        if self.scheduler.missed():
+        # A silent typed reply leaves the "you missed..." notice for the next spoken one.
+        if self.scheduler.missed() and not silent:
             if self.tell_missed(lang):                 # you interrupted: listen again
                 return True, None
             speech_end_at = None                       # the wait was the notice, not DAS being slow
 
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
-                    self.send, timer, lang, speech_end_at, gate=self.gate, executor=self.executor)
-        self.player.start()       # opening takes 0.25-0.4 s; it overlaps with the LLM thinking
+                    self.send, timer, lang, speech_end_at, gate=self.gate, executor=self.executor,
+                    silent=silent)
+        if not silent:
+            self.player.start()   # opening takes 0.25-0.4 s; it overlaps with the LLM thinking
         try:
             if config.DEV and self.is_test_phrase(text):
                 # Runs the hidden test tool through the real approval path (spoken + buttons).
@@ -238,10 +284,11 @@ class Assistant:
         finally:
             self.player.close()   # closed again before we listen for the wake word
             # Mail and calendar turns are private: no words of them reach the console.
+            how = f"typed, {lang}" if typed else lang
             if turn.ctx.private:
-                print(f"[You ({lang})] (hidden: private turn)")
+                print(f"[You ({how})] (hidden: private turn)")
             else:
-                print(f"[You ({lang})] {text}")
+                print(f"[You ({how})] {text}")
 
         if turn.ctx.private:
             print("[DAS] (reply hidden: private turn)")

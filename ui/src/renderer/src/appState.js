@@ -95,13 +95,19 @@ function applyMessage(ui, message) {
       const known = ui.approvals.find((a) => a.id === message.id)
       if (known && known.status !== 'expired') return ui
       const details = typeof message.details === 'string' ? message.details.slice(0, 8000) : ''
-      const approval = { id: message.id, text: message.text, details, status: 'pending' }
+      // Choice buttons ("Morning" / "Evening") instead of Approve / Cancel.
+      const choices = (Array.isArray(message.choices) ? message.choices : [])
+        .filter((c) => typeof c?.value === 'string' && typeof c?.label === 'string')
+        .slice(0, 4)
+      const approval = { id: message.id, text: message.text, details, choices, status: 'pending' }
       const others = ui.approvals.filter((a) => a.id !== message.id)
       return { ...ui, approvals: keepLast([...others, approval], MAX_APPROVALS) }
     }
 
-    case 'approval_resolved':
-      return setApprovalStatus(ui, message.id, message.ok === true ? 'approved' : 'cancelled')
+    case 'approval_resolved': {
+      const done = message.ok === true ? 'approved' : 'cancelled'
+      return setApprovalStatus(ui, message.id, typeof message.choice === 'string' ? message.choice : done)
+    }
 
     case 'alert': {
       if (typeof message.id !== 'string') return ui
@@ -147,7 +153,7 @@ export function uiReducer(ui, action) {
     case 'message':
       return applyMessage(ui, action.message)
 
-    // The user clicked Approve or Cancel. The backend confirms with
+    // The user clicked Approve, Cancel or a choice. The backend confirms with
     // approval_resolved; until then the buttons stay disabled.
     case 'approval_sending':
       return {

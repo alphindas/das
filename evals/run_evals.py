@@ -14,7 +14,8 @@ IMPORTANT
   The report gives the mean accuracy and the lowest / highest of the runs.
 
 RATE LIMITS (Groq's free tier has a request / token quota)
-- On a rate-limit error the run waits (as long as Groq's retry-after header says, if it
+- A DAILY limit stops the run at once and says how far it got. No other model is tried.
+- On any other rate-limit error the run waits (as long as Groq's retry-after header says, if it
   sends one) and tries again. It also pauses a moment between calls.
 - A call that is still rate limited is "not measured". It is NEVER counted as a miss.
 - If more than 20% of the calls are not measured, the run is printed as INVALID RUN and
@@ -44,6 +45,14 @@ MAX_RATE_RETRIES = 4               # waits for one call before giving up on it
 MAX_WAIT_SECONDS = 90              # a longer wait (for example "try again in 3 hours") is not worth it
 INVALID_IF_MORE_THAN = 0.20        # share of not-measured calls that makes the whole run invalid
 GIVE_UP_AFTER_IN_A_ROW = 3         # this many not-measured calls in a row: the quota is gone, stop
+
+
+class DailyLimit(Exception):
+    """A model's day is used up: nothing more can be measured with it today."""
+
+    def __init__(self, model, wait):
+        super().__init__(model)
+        self.model, self.wait = model, wait
 
 
 def load_commands(path=None):
@@ -82,6 +91,9 @@ def ask(client, model, route, text, executor, sleep=time.sleep):
                      for c in message.tool_calls or []]
             return message.content or "", calls
         except RateLimitError as e:
+            kind, wait = router.classify_error(e)
+            if kind == "daily":
+                raise DailyLimit(model, wait) from e
             wait = retry_after_seconds(e)
             if wait is None:
                 wait = min(5 * 2 ** rate_waits, MAX_WAIT_SECONDS)      # 5, 10, 20, 40 s
@@ -189,7 +201,8 @@ def save_results(report, now=None):
 
 def collect(client, commands, runs, executor=None, pause=PAUSE_SECONDS, sleep=time.sleep, details=None):
     """Ask the model for every command, `runs` times. Stops early when the quota looks used up.
-    Returns results (a full grid; calls never made are NOT_MEASURED) and whether it stopped early."""
+    Returns results (a full grid; calls never made are NOT_MEASURED) and whether it stopped early.
+    A daily limit stops at once."""
     executor = executor or Executor()
     results = [[NOT_MEASURED] * len(commands) for _ in range(runs)]
     if details is not None:
@@ -199,7 +212,14 @@ def collect(client, commands, runs, executor=None, pause=PAUSE_SECONDS, sleep=ti
         print(f"run {run + 1}/{runs} ...", flush=True)
         for i, c in enumerate(commands):
             info = {}
-            choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info)
+            try:
+                choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info)
+            except DailyLimit as limit:
+                done = sum(g != NOT_MEASURED for row in results for g in row)
+                reset = "" if limit.wait is None else f" Groq says to retry in {limit.wait / 60:.0f} minutes."
+                print(f"DAILY LIMIT of {limit.model}: stopped at command #{c['id']} of run {run + 1}, "
+                      f"after {done} of {runs * len(commands)} calls.{reset}")
+                return results, True
             if details is not None:
                 details[run][i] = info
             results[run][i] = choice
@@ -224,6 +244,11 @@ def main():
 
     report = summarize(commands, results, details)
     report["by_set"] = by_set(commands, results)
+    if stopped_early:                  # say what was measured before it stopped
+        measured = sum(g != NOT_MEASURED for run in results for g in run)
+        print(f"measured {measured} of {report['calls']} calls; {len(report['misses'])} commands missed:")
+        for miss in report["misses"]:
+            print(f"  MISS #{miss['id']} {miss['text']!r}: expected {miss['expected']}, got {miss['got']}")
     if stopped_early or is_invalid(report):
         share = report["not_measured_share"]
         print(f"\nINVALID RUN: {report['not_measured']} of {report['calls']} calls ({share:.0%}) were "

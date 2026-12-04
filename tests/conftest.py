@@ -19,6 +19,7 @@ def no_real_state_files(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "GROQ_LIMITS_FILE", tmp_path / "groq_limits.json")
     monkeypatch.setattr(config, "SARVAM_USAGE_FILE", tmp_path / "usage.json")
     monkeypatch.setattr(config, "EVERYDAY_DB", tmp_path / "everyday.db")
+    monkeypatch.setattr(config, "FX_CACHE_FILE", tmp_path / "fx_rates.json")
     monkeypatch.setattr(failover, "_health", failover.SarvamHealth(SarvamUsage()))
 
 

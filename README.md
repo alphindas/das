@@ -13,3 +13,7 @@ copy .env.example .env                          (then add your keys)
 .venv\Scripts\python -m backend.audio.local_models   (offline voice, about 620 MB, once)
 .venv\Scripts\python -m backend.main
 ```
+
+## Data sources
+- Weather: [Open-Meteo](https://open-meteo.com)
+- Exchange rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com)

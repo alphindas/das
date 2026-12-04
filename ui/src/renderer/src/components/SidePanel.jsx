@@ -1,6 +1,7 @@
 // Hidden by default: history, approvals, tool calls, latency and frame rate.
 
 import { useEffect, useState } from 'react'
+import { AnswerButtons } from './ApprovalBar'
 
 function useFps(liveRef) {
   const [fps, setFps] = useState(liveRef.current.fps)
@@ -32,7 +33,7 @@ function usageRows(usage) {
   ]
 }
 
-export default function SidePanel({ ui, liveRef, onAnswer, onClose }) {
+export default function SidePanel({ ui, liveRef, onAnswer, onChoose, onClose }) {
   const fps = useFps(liveRef)
   // Newest first.
   const history = [...ui.history].reverse()
@@ -56,12 +57,7 @@ export default function SidePanel({ ui, liveRef, onAnswer, onClose }) {
               <span>{a.text}</span>
               {a.status === 'pending' ? (
                 <span className="approval-buttons small">
-                  <button type="button" className="approve" onClick={() => onAnswer(a.id, true)}>
-                    Approve
-                  </button>
-                  <button type="button" className="cancel" onClick={() => onAnswer(a.id, false)}>
-                    Cancel
-                  </button>
+                  <AnswerButtons approval={a} onAnswer={onAnswer} onChoose={onChoose} />
                 </span>
               ) : (
                 <span className={`approval-status ${a.status}`}>{a.status}</span>

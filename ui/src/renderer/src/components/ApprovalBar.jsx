@@ -1,7 +1,46 @@
-// The on-screen "yes" for risky actions. Neither button is focused by default,
-// so pressing Enter or Space by accident cannot approve anything.
+// The on-screen "yes" for risky actions, and the answers to a typed request's question
+// ("Morning" / "Evening"). No button is focused by default, so pressing Enter or Space by
+// accident cannot approve or choose anything.
 
-export default function ApprovalBar({ waiting, onAnswer }) {
+// Approve / Cancel, or one button per choice and Cancel.
+export function AnswerButtons({ approval, disabled, onAnswer, onChoose }) {
+  const choices = approval.choices ?? []
+  return (
+    <>
+      {choices.length > 0 ? (
+        choices.map((choice) => (
+          <button
+            key={choice.value}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChoose(approval.id, choice.value)}
+          >
+            {choice.label}
+          </button>
+        ))
+      ) : (
+        <button
+          type="button"
+          className="approve"
+          disabled={disabled}
+          onClick={() => onAnswer(approval.id, true)}
+        >
+          Approve
+        </button>
+      )}
+      <button
+        type="button"
+        className="cancel"
+        disabled={disabled}
+        onClick={() => onAnswer(approval.id, false)}
+      >
+        Cancel
+      </button>
+    </>
+  )
+}
+
+export default function ApprovalBar({ waiting, onAnswer, onChoose }) {
   const approval = waiting[0] // oldest first
   if (!approval) return null
 
@@ -22,22 +61,7 @@ export default function ApprovalBar({ waiting, onAnswer }) {
         </div>
       )}
       <div className="approval-buttons">
-        <button
-          type="button"
-          className="approve"
-          disabled={sending}
-          onClick={() => onAnswer(approval.id, true)}
-        >
-          Approve
-        </button>
-        <button
-          type="button"
-          className="cancel"
-          disabled={sending}
-          onClick={() => onAnswer(approval.id, false)}
-        >
-          Cancel
-        </button>
+        <AnswerButtons approval={approval} disabled={sending} onAnswer={onAnswer} onChoose={onChoose} />
       </div>
       {waiting.length > 1 && <span className="approval-more">{waiting.length - 1} more waiting</span>}
     </section>

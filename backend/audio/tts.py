@@ -4,6 +4,7 @@ when Sarvam fails. See backend/audio/failover.py."""
 import base64
 import io
 
+import numpy as np
 import requests
 import soundfile as sf
 
@@ -11,6 +12,33 @@ from backend import config
 from backend.audio import failover, local_tts
 
 TIMEOUT_SECONDS = 8
+SILENT_CLIP_SECONDS = 0.05
+
+
+def _is_malayalam(c):
+    return "ഀ" <= c <= "ൿ"
+
+
+def language_of(text, default):
+    """The voice for one sentence, from its letters: a translation (or an email) can be in a
+    different language from the one you spoke."""
+    if any(_is_malayalam(c) for c in text):
+        return "ml-IN"
+    if any(c.isascii() and c.isalpha() for c in text):
+        return "en-IN"
+    return default                      # only digits and punctuation
+
+
+def speakable(text):
+    """False when most letters are in a script DAS has no voice for (Hindi, Arabic...).
+    Such a sentence is shown on screen only."""
+    letters = [c for c in text if c.isalpha()]
+    foreign = sum(not (c < "\u0250" or _is_malayalam(c)) for c in letters)    # up to accented Latin
+    return foreign <= len(letters) / 2
+
+
+def silent_clip():
+    return [(np.zeros(int(22050 * SILENT_CLIP_SECONDS), dtype=np.float32), 22050)]
 
 
 def synthesize(text, language_code):

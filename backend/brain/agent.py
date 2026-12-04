@@ -22,7 +22,7 @@ HISTORY_MESSAGES = 12                       # never send more history than this.
 HISTORY_KEEP = 6                            # ...and when it is full, cut down to this in one go
 # Tools that finish at once: whatever the model says BEFORE calling them is dropped, so you
 # hear one confirmation, not two.
-QUIET_GROUPS = ("pc", "reminders", "notes", "system")
+QUIET_GROUPS = ("pc", "reminders", "notes", "system", "calc")
 OLD_REPLY_CHARS = 400                       # older replies of DAS are cut to this
 MAX_ROUNDS = config.MAX_TOOL_CALLS + 3      # a safety net; the tool limit normally ends it first
 SHORT_WAIT_SECONDS = 5                      # a per-minute limit this short is simply waited out

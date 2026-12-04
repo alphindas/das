@@ -40,7 +40,7 @@ class PortInUseError(RuntimeError):
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
                  dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
-                 on_alert_action=None, get_alerts=None):
+                 on_alert_action=None, get_alerts=None, on_text=None, on_choose=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -49,6 +49,8 @@ class UiServer:
         time a UI connects, so a fresh login clears it.
         get_usage(): optional; returns the "usage" message for the side panel.
         on_alert_action(id, "stop"/"snooze") and get_alerts(): optional, for reminders and alarms.
+        on_text(text, speak): optional; a typed request. speak: say the reply out loud too.
+        on_choose(id, value): optional; a choice button ("morning").
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
@@ -57,6 +59,8 @@ class UiServer:
         self._get_usage = get_usage
         self._on_alert_action = on_alert_action     # Stop / Snooze pressed
         self._get_alerts = get_alerts               # () -> messages about ringing / missed alerts
+        self._on_text = on_text                     # a typed request
+        self._on_choose = on_choose                 # a choice button
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -242,9 +246,16 @@ class UiServer:
             return
         if message.get("type") == "approve" and isinstance(message.get("id"), str):
             self._on_approve(message["id"], message.get("ok"))   # the gate checks ok is True
+        elif (message.get("type") == "choose" and isinstance(message.get("id"), str)
+              and isinstance(message.get("value"), str) and self._on_choose):
+            self._on_choose(message["id"], message["value"])     # the gate checks it was offered
         elif (message.get("type") == "alert_action" and isinstance(message.get("id"), str)
               and message.get("action") in ("stop", "snooze") and self._on_alert_action):
             self._on_alert_action(message["id"], message["action"])
+        elif message.get("type") == "text" and isinstance(message.get("text"), str) and self._on_text:
+            text = message["text"].strip()
+            if 0 < len(text) <= config.MAX_TYPED_CHARS:
+                self._on_text(text, message.get("speak") is True)
         # "settings" and unknown types are ignored for now
 
     def _client_changed(self):

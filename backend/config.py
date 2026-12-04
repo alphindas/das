@@ -100,6 +100,11 @@ DATA_DIR = PROJECT_DIR / "data"
 GROQ_LIMITS_FILE = DATA_DIR / "groq_limits.json"     # models that used up their day
 SARVAM_USAGE_FILE = DATA_DIR / "usage.json"          # seconds and characters per day
 EVERYDAY_DB = DATA_DIR / "everyday.db"               # reminders, alarms, timers, notes, to-dos
+FX_CACHE_FILE = DATA_DIR / "fx_rates.json"           # exchange rates (backend/tools/calc.py)
+
+# ---------- typed requests and reading aloud ----------
+MAX_TYPED_CHARS = 2000           # the longest request you can type
+MAIL_ALOUD_CHARS = 1500          # one part of an email read aloud (about Rs 4.5 of Sarvam speech)
 
 # ---------- reminders, timers, alarms ----------
 ALARM_RING_SECONDS = 300         # an unanswered alarm stops by itself, then counts as missed

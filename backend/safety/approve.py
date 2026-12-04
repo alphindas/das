@@ -7,6 +7,9 @@ Rules (see docs/ARCHITECTURE.md):
 - only the JSON value true means yes; anything else, a timeout, or a lost
   connection means no
 - every approval ends with an approval_resolved message
+
+A CHOICE ("Morning" / "Evening") uses the same card and the same rules, but is answered with one
+of the offered values. A yes/no answer never picks one, and no answer picks nothing.
 """
 
 import secrets
@@ -64,11 +67,13 @@ def parse_answer(text):
 
 # ---------- the gate ----------
 class _Pending:
-    def __init__(self, text, details=None):
+    def __init__(self, text, details=None, choices=None):
         self.text = text
         self.details = details
+        self.choices = choices          # [{"value", "label"}], or None for yes / no
         self.done = threading.Event()
         self.ok = False
+        self.choice = None
 
 
 class ApprovalGate:
@@ -78,17 +83,19 @@ class ApprovalGate:
         self._lock = threading.Lock()
         self._pending = {}      # id -> _Pending
 
-    def begin(self, text, details=None):
+    def begin(self, text, details=None, choices=None):
         """Show the question on screen and start waiting. Returns the approval id.
         details: optional full text for the approval card (for example the whole email);
         the spoken question stays short."""
         approval_id = secrets.token_hex(8)
         with self._lock:
-            self._pending[approval_id] = _Pending(text, details)
+            self._pending[approval_id] = _Pending(text, details, choices)
         self._send({"type": "state", "state": "approval"})
         message = {"type": "approval", "id": approval_id, "text": text}
         if details:
             message["details"] = details
+        if choices:
+            message["choices"] = choices
         self._send(message)
         return approval_id
 
@@ -99,10 +106,19 @@ class ApprovalGate:
     def wait(self, approval_id, timeout=config.APPROVAL_TIMEOUT_SECONDS, cancel=None):
         """Wait for an answer from anywhere. Returns True only for an explicit yes.
         A timeout, or `cancel` being set, settles it as no."""
+        pending = self._wait(approval_id, timeout, cancel)
+        return pending is not None and pending.ok
+
+    def wait_choice(self, approval_id, timeout=config.APPROVAL_TIMEOUT_SECONDS, cancel=None):
+        """The same for a choice. Returns the chosen value, or None (nothing was chosen)."""
+        pending = self._wait(approval_id, timeout, cancel)
+        return pending.choice if pending is not None else None
+
+    def _wait(self, approval_id, timeout, cancel):
         with self._lock:
             pending = self._pending.get(approval_id)
         if pending is None:
-            return False
+            return None
         waited = 0.0
         while waited < timeout and not pending.done.is_set():
             if cancel is not None and cancel.is_set():
@@ -111,7 +127,7 @@ class ApprovalGate:
             waited += 0.1
         if not self.resolve(approval_id, False):
             pending.done.wait(1)         # an answer won the race: let it finish
-        return pending.ok
+        return pending
 
     def request(self, text, timeout=config.APPROVAL_TIMEOUT_SECONDS):
         """Button-only approval that blocks the calling thread."""
@@ -124,13 +140,27 @@ class ApprovalGate:
             pending = self._pending.pop(approval_id, None)
         if pending is None:
             return False
-        pending.ok = ok is True          # the string "true" or the number 1 are not yes
+        # the string "true" or the number 1 are not yes; a choice is never answered by a yes
+        pending.ok = ok is True and not pending.choices
         pending.done.set()
         self._send({"type": "approval_resolved", "id": approval_id, "ok": pending.ok})
+        return True
+
+    def choose(self, approval_id, value):
+        """A choice button. Only a value that was offered counts; anything else is ignored."""
+        with self._lock:
+            pending = self._pending.get(approval_id)
+            if pending is None or value not in [c["value"] for c in pending.choices or []]:
+                return False
+            del self._pending[approval_id]
+        pending.choice = value
+        pending.done.set()
+        self._send({"type": "approval_resolved", "id": approval_id, "ok": True, "choice": value})
         return True
 
     def waiting(self):
         """Approvals still waiting, to show again after the UI reconnects."""
         with self._lock:
-            return [{"id": i, "text": p.text, **({"details": p.details} if p.details else {})}
+            return [{"id": i, "text": p.text, **({"details": p.details} if p.details else {}),
+                     **({"choices": p.choices} if p.choices else {})}
                     for i, p in self._pending.items()]

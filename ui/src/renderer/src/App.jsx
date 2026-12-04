@@ -11,6 +11,7 @@ import ApprovalBar from './components/ApprovalBar'
 import AlertBar from './components/AlertBar'
 import SidePanel from './components/SidePanel'
 import Settings from './components/Settings'
+import TextInput from './components/TextInput'
 
 const STATUS_NOTES = {
   offline: 'Backend offline, retrying…',
@@ -119,6 +120,7 @@ export default function App() {
         return
       }
       if (!demo || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.target.closest('input[type="text"]')) return // typing, not demo keys
 
       if (event.key >= '1' && event.key <= '8') {
         sourceRef.current?.jumpTo(Number(event.key) - 1)
@@ -131,7 +133,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [demo])
 
-  const answerApproval = useCallback((id, ok) => {
+  const sendAnswer = useCallback((id, message) => {
     // One answer per approval. This is checked here, not only by disabling the
     // buttons, because two very fast clicks can arrive before React re-renders.
     if (answeredRef.current.has(id)) return
@@ -140,14 +142,28 @@ export default function App() {
     // Mark it first: the demo answers immediately, and a second click must not
     // send a second answer.
     dispatch({ type: 'approval_sending', id })
-    const sent = sourceRef.current?.send({ type: 'approve', id, ok })
+    const sent = sourceRef.current?.send(message)
     if (!sent) dispatch({ type: 'disconnected' })
   }, [])
+
+  const answerApproval = useCallback(
+    (id, ok) => sendAnswer(id, { type: 'approve', id, ok }),
+    [sendAnswer]
+  )
+  const chooseAnswer = useCallback(
+    (id, value) => sendAnswer(id, { type: 'choose', id, value }),
+    [sendAnswer]
+  )
 
   const actOnAlert = useCallback((id, action) => {
     const sent = sourceRef.current?.send({ type: 'alert_action', id, action })
     if (!sent) dispatch({ type: 'disconnected' })
   }, [])
+
+  const sendText = useCallback(
+    (text) => Boolean(sourceRef.current?.send({ type: 'text', text, speak: settings?.speakTyped === true })),
+    [settings?.speakTyped]
+  )
 
   // Backend crashed, cannot start, or keeps failing: show the error orb with the reason, even
   // though there is no connection to tell us. (When it is running again its own state takes over.)
@@ -187,6 +203,12 @@ export default function App() {
       />
 
       {ui.notice && <p className="notice-bar">{ui.notice}</p>}
+      {settings?.hotkeyOk === false && (
+        <p className="notice-bar">
+          The hotkey {settings.hotkey.replace('Control', 'Ctrl')} is used by another program. Pick
+          another one in Settings.
+        </p>
+      )}
       <main className="stage">
         <div className="orb-area">
           <div className="halo" />
@@ -200,8 +222,9 @@ export default function App() {
         </div>
 
         <AlertBar alert={ui.alert} onAction={actOnAlert} />
-        <ApprovalBar waiting={waiting} onAnswer={answerApproval} />
+        <ApprovalBar waiting={waiting} onAnswer={answerApproval} onChoose={chooseAnswer} />
         <Captions history={ui.history} errorMessage={errorMessage} />
+        <TextInput connected={status === 'online' || status === 'demo'} onSend={sendText} />
       </main>
 
       {openPanel === 'activity' && (
@@ -209,6 +232,7 @@ export default function App() {
           ui={ui}
           liveRef={liveRef}
           onAnswer={answerApproval}
+          onChoose={chooseAnswer}
           onClose={() => setOpenPanel(null)}
         />
       )}

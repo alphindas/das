@@ -123,6 +123,13 @@ def hour_for(hour, half):
 
 
 # ---------- asking ----------
+def _buttons(lang):
+    """The two answers as buttons, for a typed request. The values are what parse_half gives."""
+    labels = ("രാവിലെ", "വൈകുന്നേരം") if lang == "ml-IN" else ("Morning", "Evening")
+    return [{"value": value, "label": label} for value, label in zip(("morning", "evening"), labels)]
+
+
+
 def _lines(hour, minute, lang):
     """(question, second try, what to say when giving up)."""
     clock = str(hour % 12 or 12) + (f":{minute:02d}" if minute else "")
@@ -138,7 +145,7 @@ def _ask_hour(hour, minute, ctx):
     if ctx.ask_short is None:
         return None                       # nobody to ask
     question, again, give_up = _lines(hour, minute, ctx.lang)
-    half = ctx.ask_short(question, again, give_up, parse_half, ctx.lang)
+    half = ctx.ask_short(question, again, give_up, parse_half, ctx.lang, _buttons(ctx.lang))
     return None if half is None else hour_for(hour, half)
 
 

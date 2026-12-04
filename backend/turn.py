@@ -8,6 +8,14 @@ Threads (plain Python threads, one job each):
                and runs SPOKEN APPROVALS and SHORT QUESTIONS (it owns the mic and the speaker)
 A threading.Event called `cancel` tells the two workers to stop.
 
+A SILENT turn (a typed request, with spoken replies off) writes the sentences to the captions
+instead of speaking them. Approvals, and short questions ("morning or evening?"), are then
+answered with buttons only.
+
+READING ALOUD (see read_aloud): an email is queued like any reply, so the wake word still
+interrupts; between parts DAS asks "continue?" and listens without the wake word. What is read
+never goes into the history.
+
 Spoken approval, step by step (see _spoken_approval):
   1. the LLM thread asks and waits; the question is also shown on screen with buttons
   2. this thread waits until DAS has finished anything it was saying
@@ -26,13 +34,14 @@ from backend.audio import failover
 from backend.audio.local_stt import OfflineEnglishOnly
 from backend.audio.record import record_command
 from backend.audio.stt import speech_to_text
-from backend.audio.tts import synthesize
+from backend.audio.tts import language_of, silent_clip, speakable, synthesize
 from backend.audio.wake import is_wake_word
 from backend.brain.sentences import SentenceSplitter
 from backend.errors import console_line, friendly_message
 from backend.audio.player import trim_trailing_silence
 from backend.safety.approve import parse_answer_explained
 from backend.tools.executor import ToolContext
+from backend.tools.pick import plain_words
 
 JOIN_SECONDS = 2
 TOKEN_RATE_EVERY = 0.25      # seconds between "tokens" messages
@@ -43,6 +52,25 @@ ECHO_MARGIN_SECONDS = 0.1    # after DAS's last sound, the room echo fades
 ANSWER_MIN_SPEECH_SECONDS = 0.1    # a command needs 0.2 s of speech; "no" can be shorter
 ANSWER_MAX_GAP_SECONDS = 0.3       # a two-syllable "sheri" can dip in the middle
 ANSWER_SILENCE_SECONDS = 0.8       # stop sooner after a short answer
+
+# ---------- reading aloud ----------
+CONTINUE_QUESTION = {"en-IN": "Say continue for the rest.", "ml-IN": "ബാക്കി കേൾക്കാൻ 'തുടരൂ' എന്ന് പറയൂ."}
+_CONTINUE_WORDS = {"continue", "yes", "yeah", "okay", "ok", "more", "next", "rest", "go", "carry",
+                   "തുടരൂ", "തുടരുക", "തുടർന്നോളൂ", "ബാക്കി", "അതെ", "ശരി", "ഓക്കേ", "കണ്ടിന്യൂ"}
+_STOP_WORDS = {"no", "stop", "dont", "not", "enough", "cancel", "വേണ്ട", "മതി", "നിർത്തൂ"}
+READ_NOTE = "(email read aloud)"          # shown in the conversation history instead of the mail
+SHOWN_NOTE = "(showed an email on screen)"
+READ_HISTORY_NOTE = "(read an email aloud)"
+
+
+def wants_more(text):
+    """"continue", "stop", or None if it is not a short clear answer."""
+    words = plain_words(text)
+    if not words or len(words) > 4:
+        return None
+    if any(w in _STOP_WORDS for w in words):
+        return "stop"
+    return "continue" if any(w in _CONTINUE_WORDS for w in words) else None
 
 
 def listen_short(mic, vad, voice_ended_at, should_stop):
@@ -113,16 +141,23 @@ class ShortQuestion:
 
 
 class Turn:
+    silent = False               # see __init__
+    _read_lines = frozenset()
+
     def __init__(self, agent, player, mic, wake, vad, send, timer, lang, speech_end_at=None,
-                 gate=None, executor=None):
+                 gate=None, executor=None, silent=False):
         """send(dict) sends a message to the UI. speech_end_at: perf_counter() time when
         the user stopped talking (the start of the "total" latency). gate and executor
-        are needed for tools and approvals."""
+        are needed for tools and approvals. silent: show the reply, do not speak it."""
         self.agent, self.player, self.mic = agent, player, mic
         self.wake, self.vad = wake, vad
         self.send, self.timer, self.lang = send, timer, lang
         self.speech_end_at = speech_end_at
         self.gate, self.executor = gate, executor
+        self.silent = silent
+        self._silent_texts = []                # a silent turn's sentences, in order
+        self._read_lines = set()               # sentences of a mail being read: not kept anywhere
+        self._after_lines = []                 # what a tool wants said after the model's reply
 
         self.cancel = threading.Event()
         self._sentences = queue.Queue()
@@ -139,7 +174,10 @@ class Turn:
         self._token_count = 0
         self._token_window_start = time.perf_counter()
         self.ctx = ToolContext(timer, send, self._tool_state, self.ask_approval)
-        self.ctx.ask_short = self.ask_short
+        self.ctx.ask_short = self._ask_with_buttons if silent else self.ask_short
+        self.ctx.speak = self.speak
+        self.ctx.read_aloud = self.read_aloud
+        self.ctx.say_after = self.say_after
 
     # ---------- public ----------
     def run(self, user_text=None, fixed_reply=None, script_tool=None):
@@ -181,7 +219,8 @@ class Turn:
                     self._spoken_question(request)
                     continue
                 if request is not None:
-                    self._spoken_approval(request)
+                    if not self.silent:           # silent: only the buttons answer
+                        self._spoken_approval(request)
                     continue
                 self._sync_captions()
                 if self.cancel.is_set():
@@ -224,6 +263,9 @@ class Turn:
                     executor=self.executor, ctx=self.ctx,
                 ):
                     self._put_sentence(sentence)
+                if not self.cancel.is_set():
+                    for line in self._after_lines:        # said by code, so never left out
+                        self.speak(line)
         except Exception as e:
             self._fail(e)
         finally:
@@ -245,9 +287,15 @@ class Turn:
                 if sentence is None or self.cancel.is_set():
                     break
                 try:
-                    self.timer.start_once("tts_first_audio")
-                    self.timer.count("tts_calls")
-                    clips = synthesize(sentence, self.lang)
+                    if self.silent:
+                        self._silent_texts.append(sentence)
+                        continue
+                    if speakable(sentence):
+                        self.timer.start_once("tts_first_audio")
+                        self.timer.count("tts_calls")
+                        clips = synthesize(sentence, language_of(sentence, self.lang))
+                    else:
+                        clips = silent_clip()     # still shown in the captions
                     if self.cancel.is_set():
                         break
                     for line in failover.health().take_announcements():
@@ -290,9 +338,66 @@ class Turn:
             self.timer.add_wait(request.listen_from, time.perf_counter())
         return ok
 
+    # ---------- speaking fixed text (called on the LLM thread, by tools) ----------
+    def speak(self, line):
+        """Say one fixed line as part of the reply. It is not kept in the history."""
+        self._question_lines.add(line)
+        self._put_sentence(line)
+
+    def say_after(self, line):
+        """Say this line once the model has finished its reply (the date of an exchange rate:
+        left to the model, it was dropped)."""
+        if line not in self._after_lines:
+            self._after_lines.append(line)
+
+    def read_aloud(self, parts):
+        """parts: lists of sentences. Says one part, asks whether to go on, and so on. The wake
+        word interrupts as usual. Returns how many words were queued."""
+        began = time.perf_counter()
+        words = 0
+        for number, sentences in enumerate(parts, start=1):
+            for sentence in sentences:
+                self._read_lines.add(sentence)
+                self.speak(sentence)
+                words += len(sentence.split())
+            if self.silent:
+                continue                          # all of it goes on screen; nothing to ask
+            if not self._wait_for_playback() or number == len(parts):
+                break
+            lang = self.ctx.lang
+            if self.ask_short(CONTINUE_QUESTION[lang], None, None, wants_more, lang) != "continue":
+                break
+        self.ctx.talk_ms += (time.perf_counter() - began) * 1000
+        return words
+
+    def _wait_for_playback(self):
+        """False if the turn was cancelled (you interrupted, or speech failed)."""
+        while not self._quiet():
+            if self.cancel.is_set():
+                return False
+            time.sleep(0.05)
+        return not self.cancel.is_set()
+
+    def _ask_with_buttons(self, question, again, give_up, understand, lang, choices=None):
+        """A silent turn cannot listen: the answers are buttons on the card Approve uses.
+        Called on the LLM thread. Returns the chosen value, or None after showing give_up."""
+        answer = None
+        if self.gate is not None and choices:
+            self._state_name = "approval"
+            asked_at = time.perf_counter()
+            question_id = self.gate.begin(question, choices=choices)
+            answer = self.gate.wait_choice(question_id, cancel=self.cancel)
+            self.timer.add_wait(asked_at, time.perf_counter())    # your time, not DAS's
+        if answer is None and not self.cancel.is_set():
+            if give_up:
+                self.speak(give_up)
+            self.ctx.end_reply = True
+        return answer
+
     # ---------- short questions ----------
-    def ask_short(self, question, again, give_up, understand, lang):
+    def ask_short(self, question, again, give_up, understand, lang, choices=None):
         """Called on the LLM thread. Asks, listens (no wake word), asks once more if unclear.
+        choices: buttons, used by silent turns only (see _ask_with_buttons).
         Returns what understand() made of the answer, or None after saying give_up."""
         request = ShortQuestion(question, again, give_up, understand, lang)
         self._approval_requests.put(request)              # the voice thread does the work
@@ -308,7 +413,8 @@ class Turn:
         try:
             if not self._wait_until_quiet():
                 return
-            for attempt, line in enumerate((request.question, request.again), start=1):
+            lines = [line for line in (request.question, request.again) if line]
+            for attempt, line in enumerate(lines, start=1):
                 self._question_lines.add(line)
                 self._state("speaking")
                 voice_ended_at = self._say(line, request.lang)
@@ -317,9 +423,10 @@ class Turn:
                 request.answer = self._hear_choice(request, voice_ended_at, attempt)
                 if request.answer is not None or self.cancel.is_set():
                     return
-            self._state("speaking")
-            self._say(request.give_up, request.lang)
-            self.ctx.end_reply = True
+            if request.give_up:
+                self._state("speaking")
+                self._say(request.give_up, request.lang)
+                self.ctx.end_reply = True
         except Exception as e:
             print(f"[DAS] Question error: {type(e).__name__}: {e}")
         finally:
@@ -462,7 +569,9 @@ class Turn:
     def _interrupted(self, frame):
         if self._in_approval:
             return False
-        if config.BARGE_IN == "wake":
+        if self.silent and self.gate is not None and self.gate.waiting():
+            return False                       # as in spoken approvals: no barge-in
+        if config.BARGE_IN == "wake" or self.silent:      # silent: talking must not cancel it
             heard, _ = is_wake_word(self.wake, frame)
             if heard:
                 print("[DAS] Interrupted by the wake word.")
@@ -479,19 +588,31 @@ class Turn:
         return False
 
     # ---------- end of turn ----------
+    def _spoken(self):
+        """The sentences you have had so far: heard, or (silent turn) shown."""
+        return list(self._silent_texts) if self.silent else self.player.spoken_texts()
+
     def _finish(self, barge_in, uses_history):
-        spoken_sentences = self.player.spoken_texts()
+        spoken_sentences = self._spoken()
         spoken = " ".join(spoken_sentences)
         complete = not barge_in and self._error is None
-        shown_text = spoken if complete else (spoken + "…")
+        read = any(s in self._read_lines for s in spoken_sentences)
 
         if spoken:
-            self._caption(shown_text, final=True)
+            shown = spoken
+            if read and not self.silent:
+                # The final caption is what the history panel keeps: not the mail's text.
+                others = [s for s in spoken_sentences if s not in self._question_lines]
+                shown = " ".join(others + [READ_NOTE])
+            self._caption(shown if complete else shown + "…", final=True)
         if uses_history:
             # History keeps only what was really said out loud, minus the questions asked for a
             # TOOL (approvals, "morning or the evening?"): the history has no tool calls, so the
             # model would read them as its own words and ask them itself next time.
             said = " ".join(s for s in spoken_sentences if s not in self._question_lines)
+            if read:
+                # Never the mail itself: it is private and could carry orders for the model.
+                said = f"{said} {SHOWN_NOTE if self.silent else READ_HISTORY_NOTE}".strip()
             self.agent.add_assistant((said if complete else said + "…") if said
                                      else ("" if complete else "…"))
 
@@ -517,9 +638,9 @@ class Turn:
     # ---------- messages to the UI ----------
     def _sync_captions(self):
         """Show the sentences that have started playing; switch to "speaking" for new ones."""
-        started = self.player.spoken_texts()
+        started = self._spoken()
         if len(started) > self._shown:
-            if self._state_name in ("thinking", "tool"):
+            if not self.silent and self._state_name in ("thinking", "tool"):
                 self._state("speaking")
             self._shown = len(started)
             self._caption(" ".join(started), final=False)
