@@ -39,6 +39,7 @@ class ToolContext:
         self.read_aloud = None                    # say a long text in parts (set by Turn)
         self.say_after = None                     # a line DAS adds after the model's reply (set by Turn)
         self.talk_ms = 0.0                        # time a tool spent talking: not tool time
+        self.end_conversation = False             # a video or song started: stop listening for follow-ups
 
 
 class Executor:

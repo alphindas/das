@@ -388,6 +388,13 @@ svg path {
   overflow-wrap: anywhere;
 }
 
+.caption-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .caption-error {
   margin: 0;
   color: #ff7a8a;

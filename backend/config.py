@@ -34,6 +34,13 @@ if BARGE_IN not in ("wake", "voice"):
     raise SystemExit('[DAS] DAS_BARGE_IN must be "wake" or "voice".')
 BARGE_IN_VOICE_SECONDS = 0.4   # "voice" mode: speech this long in a row counts as interrupting
 
+# ---------- conversation mode (keep listening after a reply) ----------
+CONVERSATION_IDLE_SECONDS = 120      # this long without a request ends the conversation
+# Speech must last this long to count: the same as a command. At 0.4, "bye" and "നന്ദി" were lost.
+CONVERSATION_START_SECONDS = float(os.getenv("DAS_CONVERSATION_START_SECONDS", "0.2"))
+CONVERSATION_LOUDNESS_RATIO = float(os.getenv("DAS_CONVERSATION_LOUDNESS", "3"))  # times the room
+CONVERSATION_MAX_IGNORED = 2         # this many ignored utterances in a row end it
+
 # ---------- UI connection ----------
 DEV = os.getenv("DAS_DEV", "") == "1"    # dev mode also lets the Vite dev server connect
 WS_HOST = "127.0.0.1"                    # never 0.0.0.0

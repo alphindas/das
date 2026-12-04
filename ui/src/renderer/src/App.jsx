@@ -55,6 +55,10 @@ export default function App() {
   // The PC woke up: reconnect now instead of waiting for the next retry.
   useEffect(() => window.das.onResume(() => sourceRef.current?.reconnect?.()), [])
   useEffect(() => window.das.onWifiOn(() => sourceRef.current?.send({ type: 'wifi_on' })), [])
+  useEffect(
+    () => window.das.onConversationEnd(() => sourceRef.current?.send({ type: 'conversation_end' })),
+    []
+  )
 
   // Start either the demo or the real connection, never both.
   useEffect(() => {
@@ -161,6 +165,13 @@ export default function App() {
     if (!sent) dispatch({ type: 'disconnected' })
   }, [])
 
+  // "Keep listening after a reply" lives here; the backend is told each time it connects.
+  useEffect(() => {
+    if (status === 'online' && settings) {
+      sourceRef.current?.send({ type: 'conversation', on: settings.conversation })
+    }
+  }, [status, settings?.conversation])
+
   const sendText = useCallback(
     (text) => Boolean(sourceRef.current?.send({ type: 'text', text, speak: settings?.speakTyped === true })),
     [settings?.speakTyped]
@@ -224,7 +235,7 @@ export default function App() {
 
         <AlertBar alert={ui.alert} onAction={actOnAlert} />
         <ApprovalBar waiting={waiting} onAnswer={answerApproval} onChoose={chooseAnswer} />
-        <Captions history={ui.history} errorMessage={errorMessage} />
+        <Captions history={ui.history} errorMessage={errorMessage} followUp={ui.followUp} />
         <TextInput connected={status === 'online' || status === 'demo'} onSend={sendText} />
       </main>
 

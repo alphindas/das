@@ -76,6 +76,16 @@ export default function Settings({ settings, onClose }) {
         </section>
 
         <section className="panel-section">
+          <h2>Conversation</h2>
+          <Toggle
+            label="Keep listening after a reply"
+            hint="After the wake word you can go on talking. Say “thank you” to finish."
+            checked={settings.conversation}
+            onChange={set('conversation')}
+          />
+        </section>
+
+        <section className="panel-section">
           <h2>Typing</h2>
           <label className="setting">
             <span>

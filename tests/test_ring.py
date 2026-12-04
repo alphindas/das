@@ -160,6 +160,7 @@ def loop(monkeypatch, clock):
     assistant.scheduler.clock = clock
     assistant.mic, assistant.player = FakeMic(), FakePlayer()
     assistant.agent = assistant.wake = assistant.vad = None
+    assistant.conversation_on = False      # conversation mode has its own tests
     assistant.said, assistant.sent, assistant.heard = [], [], ["hello"]
     assistant.send = assistant.sent.append
 

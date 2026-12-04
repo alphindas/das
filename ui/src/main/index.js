@@ -54,6 +54,7 @@ let demoMode = process.argv.includes('--demo')
 let alwaysOnTop = false
 let showOnWake = false // pop the window up when DAS wakes (a setting, off by default)
 let speakTyped = false // say the replies to typed requests out loud (off by default)
+let conversation = true // keep listening after a reply, no wake word needed (on by default)
 let hotkey = DEFAULT_HOTKEY // opens DAS with the cursor in the text box
 let hotkeyOk = true // false: another program has the key
 
@@ -74,6 +75,7 @@ function loadSavedSettings() {
     alwaysOnTop = saved.alwaysOnTop === true
     showOnWake = saved.showOnWake === true
     speakTyped = saved.speakTyped === true
+    conversation = saved.conversation !== false
     hotkey = cleanHotkey(saved.hotkey)
   } catch {
     // First run, or a damaged file: keep the defaults.
@@ -83,7 +85,7 @@ function loadSavedSettings() {
 function saveSettings() {
   try {
     mkdirSync(app.getPath('userData'), { recursive: true })
-    const values = { alwaysOnTop, showOnWake, speakTyped, hotkey }
+    const values = { alwaysOnTop, showOnWake, speakTyped, conversation, hotkey }
     writeFileSync(settingsPath(), JSON.stringify(values, null, 2))
   } catch (error) {
     console.error('Could not save settings:', error.message)
@@ -114,6 +116,7 @@ function getSettings() {
     alwaysOnTop,
     showOnWake,
     speakTyped,
+    conversation,
     hotkey,
     hotkeyOk,
     autoStart: app.getLoginItemSettings(loginItem()).openAtLogin,
@@ -136,6 +139,9 @@ function changeSetting(key, value) {
     saveSettings()
   } else if (key === 'speakTyped') {
     speakTyped = on
+    saveSettings()
+  } else if (key === 'conversation') {
+    conversation = on
     saveSettings()
   } else if (key === 'hotkey') {
     hotkey = cleanHotkey(value)
@@ -173,9 +179,15 @@ function showWindow() {
   mainWindow.focus()
 }
 
+// You closed or hid DAS: that also ends a conversation (the page tells the backend).
+function hideByUser() {
+  mainWindow.webContents.send('conversation:end')
+  mainWindow.hide()
+}
+
 function toggleWindow() {
   if (mainWindow?.isVisible() && !mainWindow.isMinimized()) {
-    mainWindow.hide()
+    hideByUser()
   } else {
     showWindow()
   }
@@ -212,7 +224,7 @@ function createWindow() {
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault()
-      mainWindow.hide()
+      hideByUser()
     }
   })
 

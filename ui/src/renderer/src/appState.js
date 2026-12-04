@@ -22,6 +22,7 @@ export const initialUiState = {
   latency: {}, // stage name -> latest ms
   usage: null, // Sarvam estimate and Groq model status, for the side panel
   alert: null, // what is ringing: { id, kind, text }
+  followUp: false, // conversation mode: waiting for your next request, no wake word needed
   approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
@@ -119,6 +120,9 @@ function applyMessage(ui, message) {
       return { ...ui, alert }
     }
 
+    case 'follow_up':
+      return { ...ui, followUp: message.on === true }
+
     case 'alert_end':
       return ui.alert?.id === message.id ? { ...ui, alert: null } : ui
 
@@ -172,6 +176,7 @@ export function uiReducer(ui, action) {
         errorMessage: '',
         notice: '', // asked again by the backend when we reconnect
         alert: null, // also sent again, if it is still ringing
+        followUp: false,
         approvals: ui.approvals.map((a) =>
           a.status === 'pending' || a.status === 'sending' ? { ...a, status: 'expired' } : a
         )

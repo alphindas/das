@@ -150,3 +150,26 @@ def test_a_bad_first_reply_is_escalated_and_counted():
     assert client.calls == 2
     report = run_evals.summarize([{"id": 1, "text": "a", "expected": "send_email"}], [["send_email"]], [[info]])
     assert report["escalations"] == 1 and report["routing"][0]["id"] == 1
+
+
+def test_a_few_commands_can_be_run_again():
+    commands = [{"id": i} for i in range(1, 6)]
+    assert [c["id"] for c in run_evals.only(commands, "4,2")] == [2, 4]
+    with pytest.raises(SystemExit):
+        run_evals.only(commands, "9")
+
+
+def test_the_prompt_size_of_the_first_call_is_noted(monkeypatch):
+    monkeypatch.setattr(run_evals, "TOKENS", {})
+    client = FakeClient(["none", "none"])
+    reply = client.create
+
+    def with_usage(**kwargs):
+        response = reply(**kwargs)
+        response.usage = type("U", (), {"prompt_tokens": 3500 + client.calls})()
+        return response
+
+    client.create = with_usage
+    run_evals.first_tool_choice(client, "hello", sleep=lambda s: None)
+    run_evals.first_tool_choice(client, "hi again", sleep=lambda s: None)
+    assert run_evals.TOKENS == {"small": 3501}

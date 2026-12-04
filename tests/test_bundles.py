@@ -15,7 +15,7 @@ from backend.tools.executor import Executor
 EVERYDAY = ["set_timer", "set_reminder", "set_alarm", "list_reminders", "cancel_reminder", "stopwatch",
             "add_note", "list_notes", "complete_todo", "delete_note", "weather", "close_app", "system_info"]
 
-PINNED = {"small": "c6e51ac9af41695f", "big": "2141d72ccf0087be"}
+PINNED = {"small": "74d5bc7faa508d81", "big": "7efd9d9dd223e045"}
 
 
 def as_bytes(route):
@@ -42,5 +42,5 @@ def test_everyday_tools_are_in_both_bundles(route):
 def test_sizes_stay_near_the_estimate():
     # About 5 characters per token for these schemas (measured on the old bundles:
     # 3,198 chars = 633 tokens, 5,764 chars = 1,131). Real counts come from the live check.
-    assert len(as_bytes("small").decode()) < 9800      # Block 2b B: settings, files, screen
-    assert len(as_bytes("big").decode()) < 12504
+    assert len(as_bytes("small").decode()) < 10350     # Block 2c: play_youtube, media
+    assert len(as_bytes("big").decode()) < 13100

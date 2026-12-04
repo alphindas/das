@@ -18,20 +18,21 @@ function Caption({ entry, name }) {
   )
 }
 
-export default function Captions({ history, errorMessage }) {
+export default function Captions({ history, errorMessage, followUp }) {
   const boxRef = useRef(null)
   const { user, reply } = currentTurn(history)
 
   // Keep the newest words in view when a caption is long.
   useEffect(() => {
     boxRef.current.scrollTop = boxRef.current.scrollHeight
-  }, [history, errorMessage])
+  }, [history, errorMessage, followUp])
 
   return (
     <section className="captions" ref={boxRef} aria-live="polite">
       {user && <Caption key={user.key} entry={user} name="You" />}
       {reply && <Caption key={reply.key} entry={reply} name="DAS" />}
       {errorMessage && <p className="caption-error">{errorMessage}</p>}
+      {followUp && <p className="caption-hint">Listening… say “thank you” to finish.</p>}
     </section>
   )
 }

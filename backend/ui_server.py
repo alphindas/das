@@ -40,7 +40,8 @@ class PortInUseError(RuntimeError):
 class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
                  dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
-                 on_alert_action=None, get_alerts=None, on_text=None, on_choose=None, on_wifi_on=None):
+                 on_alert_action=None, get_alerts=None, on_text=None, on_choose=None, on_wifi_on=None,
+                 on_conversation_end=None, on_conversation_setting=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -52,6 +53,8 @@ class UiServer:
         on_text(text, speak): optional; a typed request. speak: say the reply out loud too.
         on_choose(id, value): optional; a choice button ("morning").
         on_wifi_on(): optional; the tray item "Turn Wi-Fi on".
+        on_conversation_end(): optional; the window was closed: stop listening for follow-ups.
+        on_conversation_setting(on): optional; "Keep listening after a reply".
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
@@ -63,6 +66,8 @@ class UiServer:
         self._on_text = on_text                     # a typed request
         self._on_choose = on_choose                 # a choice button
         self._on_wifi_on = on_wifi_on               # tray: "Turn Wi-Fi on"
+        self._on_conversation_end = on_conversation_end          # the window was closed
+        self._on_conversation_setting = on_conversation_setting  # the Settings switch
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -253,6 +258,11 @@ class UiServer:
             self._on_choose(message["id"], message["value"])     # the gate checks it was offered
         elif message.get("type") == "wifi_on" and self._on_wifi_on:
             self._on_wifi_on()
+        elif message.get("type") == "conversation_end" and self._on_conversation_end:
+            self._on_conversation_end()
+        elif (message.get("type") == "conversation" and isinstance(message.get("on"), bool)
+              and self._on_conversation_setting):
+            self._on_conversation_setting(message["on"])
         elif (message.get("type") == "alert_action" and isinstance(message.get("id"), str)
               and message.get("action") in ("stop", "snooze") and self._on_alert_action):
             self._on_alert_action(message["id"], message["action"])

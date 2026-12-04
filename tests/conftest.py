@@ -155,3 +155,40 @@ def windows(monkeypatch):
     monkeypatch.setattr(ws, "sleep_pc", lambda: fake.done.append(("sleep", True)))
     monkeypatch.setattr(os, "startfile", lambda target: fake.done.append(("open", str(target))), raising=False)
     return fake
+
+
+class FakeMedia:
+    """Stands in for the browser, YouTube, the media controls, media keys and the audio meters."""
+
+    def __init__(self):
+        self.opened = []             # web addresses that would have been opened
+        self.controls = []           # play / pause / next / previous asked of Windows
+        self.keys = []               # media and volume keys that would have been pressed
+        self.session = True          # what Windows' media controls answer: True, False or None
+        self.other_playing = False
+        self.searches = []           # (query, key) sent to YouTube
+        self.answer = None           # the FakeResponse (or exception) the search gives
+
+
+@pytest.fixture(autouse=True)
+def no_real_media(monkeypatch):
+    """Tests never open a browser, call YouTube, press a media key or read real sound."""
+    from backend.audio import other_audio
+    from backend.tools import media, pc
+
+    fake = FakeMedia()
+
+    def search(query, key):
+        fake.searches.append((query, key))
+        if isinstance(fake.answer, Exception):
+            raise fake.answer
+        assert fake.answer is not None, "this test did not expect a YouTube search"
+        return fake.answer
+
+    monkeypatch.setattr(pc.webbrowser, "open", lambda url: fake.opened.append(url) or True)
+    monkeypatch.setattr(pc, "_press", lambda vk, times: fake.keys.append((vk, times)))
+    monkeypatch.setattr(media, "control_session", lambda action: fake.controls.append(action) or fake.session)
+    monkeypatch.setattr(media, "_search", search)
+    monkeypatch.setattr(media, "_used_up_until", None)
+    monkeypatch.setattr(other_audio, "other_app_playing", lambda: fake.other_playing)
+    return fake

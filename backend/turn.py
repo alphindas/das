@@ -115,8 +115,9 @@ def _alarm_request_before(history):
 
 
 class TurnResult:
-    def __init__(self, barge_in, spoken, error):
+    def __init__(self, barge_in, spoken, error, sound_ended_at=None):
         self.barge_in = barge_in      # the user interrupted
+        self.sound_ended_at = sound_ended_at    # perf_counter() when DAS's last sound was heard
         self.spoken = spoken          # text of the sentences that really started playing
         self.error = error            # an Exception, or None
 
@@ -205,6 +206,7 @@ class Turn:
         tts.start()
 
         barge_in = False
+        sound_ended_at = None
         try:
             while True:
                 frame = self.mic.read()
@@ -226,6 +228,8 @@ class Turn:
                 if self.cancel.is_set():
                     break                        # a worker failed
                 if self._tts_done.is_set() and self.player.is_idle():
+                    # The last block is still in the device: it is heard a moment from now.
+                    sound_ended_at = time.perf_counter() + self.player.output_latency()
                     break                        # everything was said
         finally:
             # Stop the sound first (about 20 ms), then the workers.
@@ -235,7 +239,9 @@ class Turn:
             self._join(tts)
             self._send_tokens(0)
 
-        return self._finish(barge_in, uses_history)
+        result = self._finish(barge_in, uses_history)
+        result.sound_ended_at = sound_ended_at
+        return result
 
     # ---------- workers ----------
     def _put_sentence(self, sentence):

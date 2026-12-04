@@ -46,6 +46,8 @@ MAX_WAIT_SECONDS = 90              # a longer wait (for example "try again in 3 
 INVALID_IF_MORE_THAN = 0.20        # share of not-measured calls that makes the whole run invalid
 GIVE_UP_AFTER_IN_A_ROW = 3         # this many not-measured calls in a row: the quota is gone, stop
 
+TOKENS = {}                        # route -> prompt tokens of its first call (schemas + prompt)
+
 
 class DailyLimit(Exception):
     """A model's day is used up: nothing more can be measured with it today."""
@@ -86,6 +88,9 @@ def ask(client, model, route, text, executor, sleep=time.sleep):
                 tools=executor.schemas(route), tool_choice="auto", stream=False,
                 **router.model_params(model),
             )
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                TOKENS.setdefault(route, usage.prompt_tokens)
             message = response.choices[0].message
             calls = [{"name": c.function.name, "arguments": c.function.arguments}
                      for c in message.tool_calls or []]
@@ -133,6 +138,15 @@ def first_tool_choice(client, text, executor=None, sleep=time.sleep, info=None):
         info["escalated"] = problem
         route = router.BIG
         sleep(PAUSE_SECONDS)
+
+
+def only(commands, ids):
+    """The commands with these ids ("3,7,23"), to run a few of them again."""
+    wanted = {int(number) for number in ids.split(",")}
+    unknown = wanted - {c["id"] for c in commands}
+    if unknown:
+        raise SystemExit(f"No command with id {sorted(unknown)}.")
+    return [c for c in commands if c["id"] in wanted]
 
 
 def summarize(commands, results, details=None):
@@ -235,15 +249,19 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")      # Malayalam in the report (the Windows console is cp1252)
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--ids", help="only these commands, for example 3,7,23")
     args = parser.parse_args()
 
     commands = load_commands()
+    if args.ids:
+        commands = only(commands, args.ids)
     client = Groq(api_key=config.require_key("GROQ_API_KEY"), max_retries=0)
     details = []
     results, stopped_early = collect(client, commands, args.runs, details=details)
 
     report = summarize(commands, results, details)
     report["by_set"] = by_set(commands, results)
+    report["first_call_prompt_tokens"] = dict(TOKENS)
     if stopped_early:                  # say what was measured before it stopped
         measured = sum(g != NOT_MEASURED for run in results for g in run)
         print(f"measured {measured} of {report['calls']} calls; {len(report['misses'])} commands missed:")
@@ -265,6 +283,8 @@ def main():
     if report["not_measured"]:
         print(f"{report['not_measured']} of {report['calls']} calls were rate limited and are "
               "NOT MEASURED (not counted as misses).")
+    for route, tokens in TOKENS.items():
+        print(f"prompt tokens of the first {route} call: {tokens}")
     print(f"escalations from the small to the big model: {report['escalations']}")
     for row in report["routing"]:
         if row.get("escalated"):

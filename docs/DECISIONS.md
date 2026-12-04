@@ -1163,3 +1163,59 @@ model used. So group B's eight commands and the "cents" fix have never been meas
 **Eval command #23** "What is two plus two?" now expects `calculate`, not no tool (Alphin): the
 rule since group A is to call it for any arithmetic. Scores from before are not comparable on
 this one command. The combined eval is planned for 2026-12-05 in the morning.
+
+## Block 2c: conversation mode and media (2026-12-04)
+
+**State:** built, unit tests pass (YouTube, browser, media controls, keys, mic and speaker are
+faked). **Not tried for real:** any of it by voice, a YouTube search, the media controls on a
+playing video. Voice test not done. No live calls. Not committed.
+
+**Decided (Alphin)**
+- Conversation mode on by default, with a Settings switch; a soft chime ends it; follow-ups pause
+  while another app plays sound; Windows media controls with media keys as the fallback; the
+  YouTube search page without a key or quota; history kept as before.
+- End words also set aside "hey", "hi", "please"; every rejected follow-up logs the measured
+  loudness ratio, never the words.
+- One eval tomorrow for 2b + 2c, old commands scored separately; failed old commands are rerun
+  against the 2b commit (513cd60).
+
+**Conversation mode**
+- Starts only after the wake word. Ends on an end phrase, close/hide/Esc, 120 s without a request,
+  two ignored sounds in a row, an alarm, a typed request, a video or "play", or an error.
+- It ends only if everything said is an end phrase, so "thank you, now open YouTube" goes on.
+  Matched in code: no tokens.
+- Silence is not recorded or sent, so it costs nothing. Alternatives: always-on listening, or the
+  model deciding when it is over (tokens, slower).
+
+**Media**
+- `play_youtube`: one search (100 of 10,000 units a day), first result that is not an upcoming
+  premiere. Titles are outside text. The search words go to Google; it asks first if mail or notes
+  were read in the same request. No promise about autoplay or ads.
+- `media`: play, pause, next, previous. Volume stays the existing tool.
+- Package: `winrt-Windows.Media.Control` (MIT). Schemas: basic 29 -> 31 (10,307 characters),
+  full 34 -> 36 (13,016). Tokens: from tomorrow's eval.
+
+**Chosen while building (Alphin can change)**
+- The room level is taken from the last 5 s of waiting for the wake word. Without it, a TV that
+  was already talking would count at once.
+- The close signal comes from the Electron window (close, Esc, Alt+F4, tray "Hide DAS").
+- Also set aside before end words: "വളരെ", "ഹേ", "ഹേയ്", "ജാർവിസ്", "പ്ലീസ്".
+- Eval runner: `--ids 3,7` reruns a few commands; it prints the prompt size of the first calls.
+
+**A follow-up needs 0.2 s of speech, not the planned 0.4 s (Alphin)**
+- Why: at 0.4 s one-syllable words were dropped before speech-to-text. Speech measured with the
+  real silero-vad on the offline Piper voice (not a real voice): "മതി" 0.22 s, "നന്ദി" 0.32 s,
+  "No" 0.35 s, "Bye" 0.38 s, "വേണ്ട" 0.38 s (all lost at 0.4 s); "Thanks" and "Done" 0.48 s,
+  "Thank you" and "That's all" 0.58 s, "Pause" 0.64 s, "What's the time?" 0.86 s.
+- 0.3 s would still drop "മതി". 0.2 s is what a normal request needs.
+- Checked at 0.2 s on the same audio, through the follow-up wait and the recording: "Bye", "No",
+  "Thanks", "Thank you", "Done", "മതി", "വേണ്ട" and "നന്ദി" all got through. Not yet by real voice.
+- Cost: shorter noises can reach speech-to-text. The 3x loudness rule, the filler check and
+  "two ignored ends it" stay. `DAS_CONVERSATION_START_SECONDS` changes it.
+
+**Known limits**
+- A clear, loud sentence from a TV in the room can still be taken as a request.
+- Only the default speakers are watched for other sound.
+- A reply that read a YouTube title has read outside text: a further local action in the same
+  request asks first.
+- A barge-in still needs the wake word.

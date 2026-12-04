@@ -163,6 +163,7 @@ def offline_assistant():
 
     class Said:
         barge_in = False
+        sound_ended_at = None
 
     assistant.say = lambda line, lang: assistant.said.append((line, lang)) or Said()
     return assistant

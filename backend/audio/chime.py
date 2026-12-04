@@ -1,4 +1,5 @@
-"""The sounds for reminders, timers and alarms, made here with numpy (no sound files).
+"""The sounds for reminders, timers, alarms and the end of a conversation, made here with numpy
+(no sound files).
 
 Timer and alarm patterns end in about a second of silence: DAS listens for the wake word
 while they play, and the gap gives your voice room.
@@ -29,6 +30,8 @@ def pattern(kind):
     """One round of the sound: [(samples, rate)], the form Player.add takes."""
     if kind == "reminder":                  # a soft two-note chime
         parts = [_tone(660, 0.18), _tone(880, 0.35), _quiet(0.2)]
+    elif kind == "goodbye":                 # two soft falling notes: DAS stopped listening
+        parts = [0.6 * _tone(880, 0.12), 0.6 * _tone(587, 0.22)]
     elif kind == "timer":                   # three beeps
         parts = [_tone(1000, 0.12), _quiet(0.1)] * 3 + [_quiet(1.0)]
     else:                                   # alarm: a rising chime

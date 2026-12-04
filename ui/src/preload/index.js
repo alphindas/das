@@ -39,6 +39,13 @@ contextBridge.exposeInMainWorld('das', {
     return () => ipcRenderer.removeListener('wifi:on', listener)
   },
 
+  // The window was closed or hidden by you. The page passes it to the backend.
+  onConversationEnd: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('conversation:end', listener)
+    return () => ipcRenderer.removeListener('conversation:end', listener)
+  },
+
   // The PC woke up from sleep.
   onResume: (callback) => {
     const listener = () => callback()

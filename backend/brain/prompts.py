@@ -63,6 +63,11 @@ _PC_RULE = (
     "the screen ('summarize this')."
 )
 
+_MEDIA_RULE = (
+    "MEDIA: to play a song or video call play_youtube; to pause, resume, skip or go back call media. "
+    "Say what was opened; never promise that it starts by itself or has no ads."
+)
+
 _MAIL_RULES = (
     "EMAIL AND CALENDAR: use list_emails / read_email to check mail and list_events for the "
     "calendar. In tool arguments (never in what you say) write times as local ISO like 2026-12-03T15:00; work out 'tomorrow' and 'in two "
@@ -113,7 +118,7 @@ def build_system_prompt(route="big"):
     that changes (date, time) goes into build_time_note() instead."""
     rules = _BASIC_RULES if route == "small" else f"{_MAIL_RULES} {_WHATSAPP_RULES}"
     return (f"{_BASE_PROMPT} {_CLOCK_RULE} {_FRESHNESS_RULES} {_TOOL_RULES} {_LIVE_RULE} {_EVERYDAY_RULES} "
-            f"{_SUMS_RULE} {_TRANSLATE_RULE} {_PC_RULE} {rules}")
+            f"{_SUMS_RULE} {_TRANSLATE_RULE} {_PC_RULE} {_MEDIA_RULE} {rules}")
 
 
 _MALAYALAM = re.compile("[ഀ-ൿ]")

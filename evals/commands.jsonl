@@ -68,3 +68,9 @@
 {"id": 68, "text": "Find my resume PDF", "expected": "find_file", "lang": "en", "set": "block2b"}
 {"id": 69, "text": "എന്റെ ഇലക്ട്രിസിറ്റി ബിൽ ഫയൽ കണ്ടുപിടിക്കൂ", "expected": "find_file", "lang": "ml", "set": "block2b"}
 {"id": 70, "text": "Summarize this page", "expected": "read_screen", "lang": "en", "set": "block2b"}
+{"id": 71, "text": "Play Arijit Singh songs on YouTube", "expected": "play_youtube", "lang": "en", "set": "block2c"}
+{"id": 72, "text": "യൂട്യൂബിൽ ഒരു മലയാളം പാട്ട് വെക്കൂ", "expected": "play_youtube", "lang": "ml", "set": "block2c"}
+{"id": 73, "text": "Pause the video", "expected": "media", "lang": "en", "set": "block2c"}
+{"id": 74, "text": "Next song", "expected": "media", "lang": "en", "set": "block2c"}
+{"id": 75, "text": "Open YouTube", "expected": "open_site", "lang": "en", "set": "block2c"}
+{"id": 76, "text": "പാട്ട് ഒന്ന് നിർത്തൂ", "expected": "media", "lang": "ml", "set": "block2c"}

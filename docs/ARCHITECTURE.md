@@ -181,6 +181,7 @@ types and unknown states.
 | `{"type":"latency","stage":"stt","ms":640}` | Time for one stage: `wake`, `stt`, `llm_first_token`, `tts_first_audio`, ... |
 | `{"type":"approval","id":"...","text":"Send this email to ...?"}` | Ask for a yes. The text should say exactly what will happen. Also send `state: approval` |
 | `{"type":"approval_resolved","id":"...","ok":false}` | The approval is settled; the UI removes the buttons |
+| `{"type":"follow_up","on":true}` | Conversation mode is waiting for the next request (a hint under the captions) |
 | `{"type":"error","message":"..."}` | Error text. Send `state: error` **first**, because changing to any other state clears the message. Always a **friendly sentence** from `backend/errors.py` ("I've hit today's usage limit, try again later."), never the raw API error; the full error goes to the console |
 | `{"type":"notice","text":"..."}` | A banner under the title bar (Google login ending, Sarvam credits low, offline voice, Groq limit). Sent on connect if there is something to say, and again after each turn; an empty text removes it |
 | `{"type":"usage","sarvam":{"remaining":412.5,"credits":1000,"stt_seconds_today":80,"tts_chars_today":950},"groq":[{"model":"...","status":"ok"}]}` | Figures for the side panel. `remaining` is an estimate, `null` without a balance. `status`: `ok` or `used up until HH:MM`. Sent on connect and after each turn |
@@ -194,6 +195,8 @@ types and unknown states.
 | `{"type":"text","text":"...","speak":false}` | A typed request (see "Block 2b, group A") |
 | `{"type":"choose","id":"...","value":"morning"}` | A choice button. Only a value that was offered counts |
 | `{"type":"wifi_on"}` | The tray item "Turn Wi-Fi on" |
+| `{"type":"conversation_end"}` | The window was closed or hidden: stop listening for follow-ups |
+| `{"type":"conversation","on":true}` | "Keep listening after a reply". Sent on connect and when changed |
 | `{"type":"settings","values":{...}}` | **Not sent by the UI yet.** The backend accepts and ignores it. Reserved for wake sensitivity, voice, language and mic |
 
 ### Approvals and the dev test
@@ -555,3 +558,20 @@ Each sentence is spoken with the voice for its own script. A sentence mostly in 
 - `tools/screen.py`: pick the front window (not DAS's) -> blocklist -> UI Automation text ->
   OCR of that window if there is little -> security-code check.
 
+## Block 2c: conversation mode and media
+
+**Conversation mode.** `voice_loop.one_round` is still one request and one reply. After a request
+that started with the wake word, `Assistant.conversation` is set and the next round runs
+`follow_up()` instead of waiting for the wake word:
+
+1. `why_stop_listening()`: closed, setting off, alarm due, typed request, media started, error.
+2. Drop what the mic heard while DAS was audible (`TurnResult.sound_ended_at` + 0.1 s).
+3. `audio/record.wait_for_speech`: nothing is recorded; half a second is kept. Speech must last
+   0.2 s and be 3x louder than the room (`Microphone.room_level()`, measured while waiting for
+   the wake word). While another program plays sound (`audio/other_audio.py`), only the wake
+   word counts.
+4. Record, speech-to-text, then `conversation.is_end` / `why_ignore` in code, then `respond()`.
+
+**Media** (`tools/media.py`): `play_youtube` (Data API search, watch address built from the video
+id) and `media` (Windows media controls, media keys as the fallback). A video or "play" sets
+`ToolContext.end_conversation`.

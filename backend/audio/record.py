@@ -22,6 +22,7 @@ from backend.audio import devices
 FRAME_SECONDS = config.FRAME / config.SAMPLE_RATE
 QUEUE_FRAMES = int(15 / FRAME_SECONDS)        # keep at most ~15 s of unread audio
 PREROLL_FRAMES = int(np.ceil(0.5 / FRAME_SECONDS))   # about 0.5 s
+ROOM_FRAMES = int(5 / FRAME_SECONDS)                 # the room's loudness is taken from the last 5 s
 
 
 # ---------- the microphone ----------
@@ -31,6 +32,11 @@ class MicError(RuntimeError):
 
 RESUME_GAP_SECONDS = 10      # idle and no mic read for this long: the PC was asleep
 DEVICE_CHECK_SECONDS = 15    # how often to ask "is the default microphone still the same?"
+
+
+def loudness(frame):
+    """The RMS of one int16 frame, 0..1. Normal speech is about 0.02 to 0.15."""
+    return float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) / 32768.0
 
 
 class Microphone:
@@ -47,6 +53,7 @@ class Microphone:
     def __init__(self, probe=None, refresh=None, clock=time.time):
         self._frames = queue.Queue(maxsize=QUEUE_FRAMES)
         self._preroll = deque(maxlen=PREROLL_FRAMES)
+        self._room = deque(maxlen=ROOM_FRAMES)     # loudness while waiting for the wake word
         self._stream = None
         self.level = 0.0     # loudness 0..1 of the last frame, for the UI
         self._probe = probe or devices.default_input_name
@@ -160,8 +167,10 @@ class Microphone:
     def _on_audio(self, indata, frame_count, time_info, status):
         """Runs on sounddevice's own thread every 80 ms, so it must be quick."""
         frame = indata[:, 0].copy()
-        rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) / 32768.0
+        rms = loudness(frame)
         self.level = min(1.0, rms * 6)      # normal speech is about 0.02 to 0.15
+        if self.idle:
+            self._room.append(rms)          # DAS is silent now: this is the room (a TV, a fan)
         while True:
             try:
                 self._frames.put_nowait(frame)
@@ -189,6 +198,12 @@ class Microphone:
             raise MicError("No audio from the microphone.")
         self._preroll.append(frame)
         return frame
+
+    def room_level(self):
+        """How loud the room was while DAS last waited for the wake word (0 if unknown). The
+        median, so the wake word itself and a door slam do not count."""
+        heard = list(self._room)
+        return float(np.median(heard)) if heard else 0.0
 
     def recent(self):
         """The last ~0.5 s that was read. Used so a barge-in keeps your first words."""
@@ -369,3 +384,96 @@ def record_command(mic, vad, preroll=None, max_seconds=None, should_stop=None,
     if not end.heard_speech:
         return None
     return np.concatenate(chunks), end.quiet_time
+
+# ---------- conversation mode: waiting for a follow-up ----------
+# Nothing is recorded or sent while it is quiet: only the last half second is kept, so the first
+# word is not lost. Unlike a normal request, speech must also be louder than the room.
+QUIET_FLOOR = 0.002          # a silent room is never taken as quieter than this
+LEVEL_FRAMES = int(np.ceil(0.4 / FRAME_SECONDS))        # "how loud is it now"
+BACKGROUND_FRAMES = int(2.0 / FRAME_SECONDS)            # "how loud was it before"
+RUN_GAP_SECONDS = 0.3        # a longer quiet ends one stretch of speech
+RUN_LOG_SECONDS = 5.0        # a long rejected stretch (a TV) is logged this often
+BLIP_SECONDS = 0.1           # shorter sounds are not even logged
+RUN_FRAMES = int(1.5 / FRAME_SECONDS)                   # the most speech kept before it counts
+OTHER_AUDIO_FRAMES = int(0.5 / FRAME_SECONDS)           # how often other programs are checked
+OTHER_AUDIO_HOLD_FRAMES = int(1.5 / FRAME_SECONDS)      # music has quiet moments: wait this long
+
+
+class FollowUp:
+    """What wait_for_speech heard. kind: "speech", "wake", "timeout" or "stopped"."""
+
+    def __init__(self, kind, waited, preroll=None, ratio=0.0):
+        self.kind = kind
+        self.waited = waited            # seconds spent waiting, for the 120 s limit
+        self.preroll = preroll          # "speech": the frames to start the recording with
+        self.ratio = ratio              # "speech": how much louder than the room it was
+
+
+def wait_for_speech(mic, vad, seconds, should_stop, room=0.0, other_playing=None, heard_wake=None,
+                    min_speech=None, needed_ratio=None):
+    """Wait up to `seconds` for someone to start talking, without recording.
+
+    should_stop(): checked on every frame (the close button, an alarm, a typed request).
+    room: the loudness of the room before this wait (Microphone.room_level()).
+    other_playing(): True while another program plays sound; then only the wake word counts.
+    heard_wake(frame): True when the wake word was said.
+    Counted in audio frames, not clock time. Returns a FollowUp."""
+    min_speech = config.CONVERSATION_START_SECONDS if min_speech is None else min_speech
+    needed_ratio = config.CONVERSATION_LOUDNESS_RATIO if needed_ratio is None else needed_ratio
+    vad.reset()
+    # The last 0.4 s are "now", the 2 s before them are "the room".
+    levels = deque([room] * (BACKGROUND_FRAMES + LEVEL_FRAMES), maxlen=BACKGROUND_FRAMES + LEVEL_FRAMES)
+    before = deque(maxlen=PREROLL_FRAMES)       # quiet audio just before speech
+    run = []                                    # frames of the stretch of speech going on
+    speech = quiet = best = 0.0                 # of that stretch
+    paused_frames = 0
+
+    def rejected():
+        if speech >= BLIP_SECONDS:
+            why = "too short" if speech < min_speech else "too quiet"
+            print(f"[DAS] Follow-up rejected: {why} ({speech:.1f} s of speech, loudness {best:.1f}x "
+                  f"the room, needs {min_speech:g} s and {needed_ratio:g}x).")
+
+    total = int(seconds / FRAME_SECONDS)
+    for number in range(total):
+        waited = number * FRAME_SECONDS
+        if should_stop():
+            return FollowUp("stopped", waited)
+        frame = mic.read()
+        if other_playing is not None and number % OTHER_AUDIO_FRAMES == 0 and other_playing():
+            if not paused_frames:
+                print("[DAS] Other sound is playing: say the wake word to talk.")
+            paused_frames = OTHER_AUDIO_HOLD_FRAMES
+        level = loudness(frame)
+        levels.append(level)
+        if heard_wake is not None and heard_wake(frame):
+            return FollowUp("wake", waited)
+        if paused_frames:
+            paused_frames -= 1
+            run, speech, quiet, best = [], 0.0, 0.0, 0.0
+            before.clear()
+            vad.reset()
+            continue
+
+        probabilities = vad.probabilities(frame)
+        talking = sum(p >= config.VAD_THRESHOLD for p in probabilities)
+        if not talking and not run:
+            before.append(frame)
+            continue
+
+        run.append(frame)
+        del run[:-RUN_FRAMES]
+        speech += talking * EndOfSpeech.WINDOW_SECONDS
+        quiet = 0.0 if talking else quiet + FRAME_SECONDS
+        if talking:
+            heard = list(levels)
+            background = max(QUIET_FLOOR, float(np.median(heard[:BACKGROUND_FRAMES])))
+            ratio = float(np.mean(heard[BACKGROUND_FRAMES:])) / background
+            best = max(best, ratio)
+            if speech >= min_speech and ratio >= needed_ratio:
+                return FollowUp("speech", waited, list(before) + run, ratio)
+        if quiet > RUN_GAP_SECONDS or speech >= RUN_LOG_SECONDS:
+            rejected()
+            before.extend(run)
+            run, speech, quiet, best = [], 0.0, 0.0, 0.0
+    return FollowUp("timeout", total * FRAME_SECONDS)

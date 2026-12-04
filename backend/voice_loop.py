@@ -2,6 +2,11 @@
 
 Barge-in: if you interrupt while DAS is thinking or talking, the reply stops and
 DAS goes straight back to listening (no second wake word needed).
+
+Conversation mode: after a request that started with the wake word, DAS keeps listening for the
+next one after each reply (follow_up). Each round is still one request and one reply. It ends
+when you say so ("thank you"), close the window, stay quiet for 120 s, or something else needs
+DAS (an alarm, a typed request, a video starting).
 """
 
 import queue
@@ -11,26 +16,30 @@ import threading
 import time
 
 from backend import alert_text, config, ring
-from backend.audio import failover, local_stt, local_tts
+from backend.audio import chime, failover, local_stt, local_tts, other_audio
 from backend.audio.player import Player
-from backend.audio.record import MicError, Microphone, SileroVAD, record_command
+from backend.audio.record import MicError, Microphone, SileroVAD, record_command, wait_for_speech
 from backend.audio.stt import speech_to_text
-from backend.audio.wake import load_wake_model, wait_for_wake_word
+from backend.audio.wake import is_wake_word, load_wake_model, wait_for_wake_word
 from backend.brain import router
 from backend.brain.agent import Agent
+from backend.conversation import Conversation, is_end, why_ignore
 from backend.errors import console_line, friendly_message
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
 from backend.scheduler import Scheduler
 from backend.tools import google_auth, windows_settings
 from backend.tools.executor import Executor
-from backend.turn import Turn
+from backend.turn import ECHO_MARGIN_SECONDS, Turn
 
 ERROR_SHOW_SECONDS = 2.0     # how long the orb stays in the error state
 MIC_RETRY_SECONDS = 3        # when the microphone cannot be opened (start-up, unplugged)
 WAKING_SECONDS = 0.3         # lets the "waking" flash play; the mic keeps buffering meanwhile
 TEST_PHRASE = "test approval"
 MAX_TYPED_WAITING = 3        # typed requests that can wait while DAS is busy
+CHIME_WAIT_SECONDS = 2.0     # the longest the goodbye chime may take
+# Ending a conversation for these makes a sound. (An alarm, a typed request or a video do not.)
+CHIME_ENDINGS = ("goodbye", "quiet", "ignored", "closed")
 
 
 class AnyEvent:
@@ -58,6 +67,11 @@ class Assistant:
         self.current_alert = None                                   # what is ringing now, for the UI
         self.typed = queue.Queue(maxsize=MAX_TYPED_WAITING)         # (text, speak) from the UI
         self.typed_event = threading.Event()
+        self.conversation_on = True                 # the "Keep listening after a reply" setting
+        self.conversation = None                    # a Conversation while one is going on
+        self.close_requested = threading.Event()    # the window was closed
+        self.reply_ended_at = None                  # when DAS's last reply stopped sounding
+        self.end_after_reply = None                 # why the last reply ends the conversation
 
     # ---------- talking to the UI ----------
     def attach_ui(self, ui):
@@ -120,6 +134,14 @@ class Assistant:
             return
         self.typed_event.set()
 
+    def close_conversation(self):
+        """Called on the UI server's thread: the window was closed."""
+        self.close_requested.set()
+
+    def set_conversation(self, on):
+        """Called on the UI server's thread: the Settings switch."""
+        self.conversation_on = on
+
     def turn_wifi_on(self):
         """Needs no internet and no model. Returns True if it worked."""
         try:
@@ -142,7 +164,9 @@ class Assistant:
         if silent:
             self.send({"type": "caption", "who": "das", "text": line, "lang": lang, "final": True})
             return False, None
-        return self.say(line, lang).barge_in, None
+        result = self.say(line, lang)
+        self.reply_ended_at = result.sound_ended_at
+        return result.barge_in, None
 
     def set_state(self, name):
         self.state = name
@@ -181,6 +205,7 @@ class Assistant:
                     barged_in, preroll = self.one_round(barged_in, preroll)
                 except MicError as e:
                     barged_in = False
+                    self.end_conversation("error")
                     self.show_error(e)
                     try:
                         self.mic.restart()
@@ -188,6 +213,7 @@ class Assistant:
                         print(f"[DAS] Could not reopen the microphone: {restart_error}")
                 except Exception as e:                    # keep DAS alive if one request fails
                     barged_in = False
+                    self.end_conversation("error")
                     self.show_error(e)
         except KeyboardInterrupt:
             print("\n[DAS] Bye!")
@@ -220,6 +246,8 @@ class Assistant:
 
         if barged_in:
             self.set_state("listening")            # already awake: no wake word needed
+        elif self.conversation is not None:
+            return self.follow_up()
         else:
             if self.scheduler.due_event.is_set():
                 return self.ring_now()
@@ -234,16 +262,127 @@ class Assistant:
             self.set_state("waking")
             time.sleep(WAKING_SECONDS)
             self.set_state("listening")
+            if self.conversation_on:
+                self.conversation = Conversation()
+                self.close_requested.clear()
+                self.reply_ended_at = self.end_after_reply = None
 
         heard = self.listen(timer, preroll)
         if heard is None:
+            if not barged_in:
+                self.conversation = None           # you woke DAS and said nothing
             return False, None
+        return self.answer_heard(timer, heard)
+
+    def answer_heard(self, timer, heard):
+        """Answer what was said, unless it only ends the conversation."""
+        if self.conversation is not None:
+            if is_end(heard[0]):                   # no model is asked
+                self.end_conversation("goodbye")
+                return False, None
+            self.conversation.request_answered()
         return self.respond(timer, *heard)
 
-    def listen(self, timer, preroll=None):
+    # ---------- conversation mode ----------
+    def why_stop_listening(self):
+        """Why the conversation cannot go on, or None."""
+        if not self.conversation_on:
+            return "turned off"
+        if self.close_requested.is_set():
+            return "closed"
+        if self.scheduler.due_event.is_set():
+            return "alarm"
+        if not self.typed.empty():
+            return "typed request"
+        return self.end_after_reply
+
+    def end_conversation(self, why):
+        if self.conversation is None:
+            return
+        self.conversation = None
+        self.end_after_reply = None
+        self.send({"type": "follow_up", "on": False})
+        print(f"[DAS] Conversation ended: {why}.")
+        if why in CHIME_ENDINGS:
+            self.play_goodbye()
+
+    def play_goodbye(self):
+        """A short soft sound. It costs nothing, and a failure is not worth an error."""
+        try:
+            self.player.new_turn()
+            self.player.start()
+            self.player.add("", chime.pattern("goodbye"))
+            deadline = time.monotonic() + CHIME_WAIT_SECONDS
+            while not self.player.is_idle() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        except Exception as e:
+            print(f"[DAS] Could not play the goodbye sound ({type(e).__name__}).")
+        finally:
+            self.player.close()
+
+    def follow_up(self):
+        """One wait for the next request of a conversation, without the wake word.
+        Returns (barged_in, preroll) like one_round."""
+        why = self.why_stop_listening()
+        if why:
+            self.end_conversation(why)
+            return False, None
+        self.set_state("listening")
+        self.send({"type": "follow_up", "on": True})
+        self.drop_own_voice()
+        self.wake.reset()
+        heard = wait_for_speech(
+            self.mic, self.vad, config.CONVERSATION_IDLE_SECONDS - self.conversation.quiet_seconds,
+            should_stop=lambda: self.why_stop_listening() is not None, room=self.mic.room_level(),
+            other_playing=other_audio.other_app_playing,
+            heard_wake=lambda frame: is_wake_word(self.wake, frame)[0])
+        self.conversation.quiet_seconds += heard.waited
+        if heard.kind in ("stopped", "timeout"):
+            self.end_conversation(self.why_stop_listening() or "quiet")
+            return False, None
+
+        self.send({"type": "follow_up", "on": False})
+        timer = TurnTimer()
+        if heard.kind == "wake":                   # you called: a normal request
+            self.set_state("waking")
+            time.sleep(WAKING_SECONDS)
+            self.set_state("listening")
+            request = self.listen(timer)
+            if request is None:
+                return False, None                 # still in the conversation
+            return self.answer_heard(timer, request)
+
+        request = self.listen(timer, heard.preroll, follow_up=True)
+        if self.why_stop_listening():              # closed, or an alarm, while you were talking
+            self.end_conversation(self.why_stop_listening())
+            return False, None
+        text, lang = (request[0], request[1]) if request else ("", "en-IN")
+        why = None if request and is_end(text) else why_ignore(text, lang)
+        if why:
+            self.conversation.ignored += 1
+            print(f"[DAS] Follow-up rejected: {why} (loudness {heard.ratio:.1f}x the room).")
+            if self.conversation.ignored >= config.CONVERSATION_MAX_IGNORED:
+                self.end_conversation("ignored")
+            return False, None
+        return self.answer_heard(timer, request)
+
+    def drop_own_voice(self):
+        """After a reply: forget what the microphone heard while DAS was still audible."""
+        if self.reply_ended_at is None:
+            return                                 # already done, or nothing was said
+        cut_at = self.reply_ended_at + ECHO_MARGIN_SECONDS
+        self.mic.keep_recent(max(0.0, time.perf_counter() - cut_at))
+        self.reply_ended_at = None
+
+    def listen(self, timer, preroll=None, follow_up=False):
         """Record one request and write it down. Returns (text, language, when you stopped
-        talking), or None if there is nothing to answer."""
-        recording = record_command(self.mic, self.vad, preroll=preroll)
+        talking), or None if there is nothing to answer. follow_up: nobody called DAS, so a
+        sound it cannot write down is passed over without a word."""
+        if follow_up:
+            recording = record_command(self.mic, self.vad, preroll=preroll,
+                                       should_stop=lambda: self.why_stop_listening() is not None)
+        else:
+            recording = record_command(self.mic, self.vad, preroll=preroll)
         if recording is None:
             print("[DAS] Didn't hear anything.")
             return None
@@ -258,7 +397,8 @@ class Assistant:
             text, lang = speech_to_text(audio)
         except local_stt.OfflineEnglishOnly as e:
             print(f"[DAS] Offline speech-to-text could not understand that ({e}).")
-            self.say_english_only(timer)
+            if not follow_up:
+                self.say_english_only(timer)
             return None
         timer.stop("stt")
         timer.extra["stt_engine"] = failover.health().engines["stt"]
@@ -288,6 +428,7 @@ class Assistant:
 
     def respond(self, timer, text, lang, speech_end_at, typed=False, silent=False):
         """Answer one request. Returns (barged_in, preroll)."""
+        self.reply_ended_at = self.end_after_reply = None
         if windows_settings.is_wifi_on_request(text):
             return self.answer_wifi_on(lang, silent)
         # A silent typed reply leaves the "you missed..." notice for the next spoken one.
@@ -320,6 +461,11 @@ class Assistant:
             print("[DAS] (reply hidden: private turn)")
         else:
             print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
+        self.reply_ended_at = result.sound_ended_at
+        if getattr(turn.ctx, "end_conversation", False):
+            self.end_after_reply = "media started"
+        elif result.error is not None:
+            self.end_after_reply = "error"
         timer.finish()
         self.refresh_ui()
         for stage in ("llm_first_token", "tts_first_audio", "total"):

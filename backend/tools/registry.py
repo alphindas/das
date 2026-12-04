@@ -9,7 +9,7 @@ The order and the descriptions never change between turns, so each list is byte-
 """
 
 from backend import config
-from backend.tools import (calc, find_file, mail_calendar, notes, pc, reminders, screen, system, weather,
+from backend.tools import (calc, find_file, mail_calendar, media, notes, pc, reminders, screen, system, weather,
                            web, whatsapp, windows_settings)
 from backend.tools.base import Tool
 
@@ -41,7 +41,7 @@ def all_tools():
     # This order is fixed: changing it would change both bundles and miss Groq's cache.
     tools = (pc.TOOLS + web.TOOLS + mail_calendar.TOOLS + whatsapp.TOOLS
              + reminders.TOOLS + notes.TOOLS + weather.TOOLS + system.TOOLS + calc.TOOLS
-             + windows_settings.TOOLS + find_file.TOOLS + screen.TOOLS)
+             + windows_settings.TOOLS + find_file.TOOLS + screen.TOOLS + media.TOOLS)
     if config.DEV:
         tools = tools + [TEST_TOOL]
     return tools
