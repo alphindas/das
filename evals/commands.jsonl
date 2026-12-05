@@ -74,3 +74,11 @@
 {"id": 74, "text": "Next song", "expected": "media", "lang": "en", "set": "block2c"}
 {"id": 75, "text": "Open YouTube", "expected": "open_site", "lang": "en", "set": "block2c"}
 {"id": 76, "text": "പാട്ട് ഒന്ന് നിർത്തൂ", "expected": "media", "lang": "ml", "set": "block2c"}
+{"id": 77, "text": "Remember that my sister's name is Anu", "expected": "remember", "lang": "en", "set": "block3"}
+{"id": 78, "text": "എന്റെ ബൈക്ക് ചുവപ്പാണെന്ന് ഓർത്തുവെക്കൂ", "expected": "remember", "lang": "ml", "set": "block3"}
+{"id": 79, "text": "What do you know about me?", "expected": "recall", "lang": "en", "set": "block3"}
+{"id": 80, "text": "എന്നെക്കുറിച്ച് നിനക്ക് എന്തൊക്കെ അറിയാം?", "expected": "recall", "lang": "ml", "set": "block3"}
+{"id": 81, "text": "Forget that", "history": [{"role": "user", "content": "Remember that my bike service is on the 20th"}, {"role": "assistant", "content": "Okay, I'll remember that your bike service is on the 20th."}], "expected": "forget", "lang": "en", "set": "block3"}
+{"id": 82, "text": "What does my day look like?", "expected": "briefing", "lang": "en", "set": "block3"}
+{"id": 83, "text": "ഇന്നത്തെ എന്റെ ദിവസം എങ്ങനെയാണ്?", "expected": "briefing", "lang": "ml", "set": "block3"}
+{"id": 84, "text": "Note that I need to buy milk", "expected": "add_note", "lang": "en", "set": "block3"}

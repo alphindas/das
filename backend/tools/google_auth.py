@@ -45,6 +45,11 @@ _lock = threading.Lock()
 _credentials = None          # cached for this run
 
 
+class GoogleLoginExpired(ToolError):
+    """The Google login is missing, expired, revoked or lacks a permission: only a new login
+    helps. (A network problem is a plain ToolError.) The briefing says "please re-login"."""
+
+
 def _client_info():
     """(client_id, client_secret) from secrets/google_client.json."""
     try:
@@ -116,10 +121,10 @@ def get_credentials():
             return _credentials
         stored = _read_stored()
         if not stored or not stored.get("refresh_token"):
-            raise ToolError(f"Gmail and Calendar are not connected yet. The user must {LOGIN_HINT}")
+            raise GoogleLoginExpired(f"Gmail and Calendar are not connected yet. The user must {LOGIN_HINT}")
         missing = [s for s in SCOPES if s not in stored.get("scopes", [])]
         if missing:
-            raise ToolError(f"The Google login is missing permissions. The user must {LOGIN_HINT}")
+            raise GoogleLoginExpired(f"The Google login is missing permissions. The user must {LOGIN_HINT}")
         client_id, client_secret = _client_info()
         creds = Credentials(token=None, refresh_token=stored["refresh_token"], token_uri=TOKEN_URI,
                             client_id=client_id, client_secret=client_secret, scopes=SCOPES)
@@ -127,7 +132,7 @@ def get_credentials():
             creds.refresh(Request())
         except RefreshError:
             # The app is in "Testing" mode (decision D1), so Google ends the login after 7 days.
-            raise ToolError("The Google login expired (in Testing mode it lasts 7 days) or was "
+            raise GoogleLoginExpired("The Google login expired (in Testing mode it lasts 7 days) or was "
                             f"revoked. The user must {LOGIN_HINT}") from None
         except (GoogleAuthError, OSError):
             raise ToolError("Could not reach Google to sign in.") from None

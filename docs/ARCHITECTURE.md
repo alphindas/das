@@ -575,3 +575,21 @@ that started with the wake word, `Assistant.conversation` is set and the next ro
 **Media** (`tools/media.py`): `play_youtube` (Data API search, watch address built from the video
 id) and `media` (Windows media controls, media keys as the fallback). A video or "play" sets
 `ToolContext.end_conversation`.
+
+## Block 3: memory and morning briefing
+
+**Memory** (`backend/memory/`, `tools/memory_tools.py`): `store.py` keeps the text and, in a
+sqlite-vec table, its search vector; `embed.py` runs multilingual-e5-small (loaded in the
+background; without it search is by plain words); `sensitive.py` refuses secrets. The agent asks
+`store.relevant(question)` once per turn and `build_time_note` puts the facts after the history.
+Tools: `remember` (only if your words ask), `recall`, `forget` (asks).
+
+**Briefing** (`backend/briefing/`): `daily.py` gathers in threads and words it in code;
+`voice_loop.give_briefing` speaks it ("good morning", or after the first wake of the morning). The
+`briefing` tool speaks it through the turn and tells the model only that it was given.
+`github.py` / `github_login.py`: the token in Windows Credential Manager.
+
+| Message | Direction | Meaning |
+|---|---|---|
+| `{"type":"memory","count":3}` | backend -> UI | How many memories (Settings) |
+| `{"type":"memory_forget_all","confirmed":true}` | UI -> backend | "Forget everything", confirmed on screen |

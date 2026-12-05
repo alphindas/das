@@ -1,6 +1,7 @@
 """All DAS settings in one place. Values come from .env in the project folder."""
 
 import os
+import re
 from datetime import date
 from pathlib import Path
 
@@ -95,6 +96,8 @@ LOG_DIR = PROJECT_DIR / "logs"
 LATENCY_LOG = LOG_DIR / "latency.jsonl"
 BACKEND_LOG = LOG_DIR / "backend.log"           # used when DAS starts hidden (DAS_LOG_TO_FILE=1)
 LOG_TO_FILE = os.getenv("DAS_LOG_TO_FILE", "") == "1"
+# IPv6 hangs on this PC (see backend/net.py): try IPv4 addresses first. "0": the normal order.
+PREFER_IPV4 = os.getenv("DAS_PREFER_IPV4", "1") != "0"
 
 # ---------- models ----------
 # backend/brain/router.py picks between these. (DAS_LLM_MODEL is no longer used.)
@@ -108,6 +111,26 @@ GROQ_LIMITS_FILE = DATA_DIR / "groq_limits.json"     # models that used up their
 SARVAM_USAGE_FILE = DATA_DIR / "usage.json"          # seconds and characters per day
 EVERYDAY_DB = DATA_DIR / "everyday.db"               # reminders, alarms, timers, notes, to-dos
 FX_CACHE_FILE = DATA_DIR / "fx_rates.json"           # exchange rates (backend/tools/calc.py)
+
+# ---------- memory ("remember that ...") ----------
+MEMORY_DB = DATA_DIR / "memory.db"
+MEMORY_MAX_CHARS = 300           # the longest one memory
+MEMORY_PER_TURN = 3              # at most this many are put next to a question
+# How close (0..1) a memory must be to a question to be put next to it. Tuned on English and
+# Malayalam pairs with multilingual-e5-small (see docs/DECISIONS.md).
+MEMORY_MIN_SIMILARITY = 0.82
+
+# ---------- morning briefing ----------
+BRIEFING_STATE_FILE = DATA_DIR / "briefing_state.json"    # the day it was last given
+BRIEFING_AUTO = os.getenv("DAS_MORNING_BRIEFING", "1") != "0"   # "0": only when you say it
+BRIEFING_FROM_HOUR, BRIEFING_UNTIL_HOUR = 8, 12           # first wake between these
+BRIEFING_SOURCE_SECONDS = 5      # a source slower than this is left out
+BRIEFING_MAX_CHARS = 650         # spoken: about 45 seconds
+# Mail from these counts as job mail (besides subjects such as "interview").
+_JOB_SENDERS = os.getenv("DAS_JOB_SENDERS", "") or (
+    "linkedin.com,naukri.com,indeed.com,instahyre.com,wellfound.com,foundit.in")
+JOB_SENDERS = [name for name in (part.strip() for part in _JOB_SENDERS.split(","))
+               if re.fullmatch(r"[A-Za-z0-9._@-]+", name)]
 
 # ---------- typed requests and reading aloud ----------
 MAX_TYPED_CHARS = 2000           # the longest request you can type

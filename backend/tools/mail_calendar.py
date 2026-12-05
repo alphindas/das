@@ -77,6 +77,8 @@ def _call(request):
         if status == 429:
             raise ToolError("Google says too many requests. Try again in a minute.") from None
         raise ToolError(f"Google returned an error (HTTP {status}).") from None
+    except TimeoutError:                 # TimeoutError is an OSError too, so it comes first
+        raise ToolError("Google did not answer in time (network).") from None
     except OSError:
         raise ToolError("Could not reach Google.") from None
 
@@ -117,6 +119,25 @@ def list_emails(query="", max_results=5):
                      f"Subject: {subject}\n"
                      f"   {snippet}")
     return "\n".join(lines)
+
+
+def mail_headers(query, found_up_to=MAX_LIST, read=3):
+    """For the morning briefing: (how many mails match, [(id, sender, subject)] of the first few).
+    Only headers are asked for, never a body. A security-code subject comes back as None."""
+    gmail = _gmail()
+    found = _call(gmail.users().messages().list(userId="me", q=query, maxResults=found_up_to))
+    ids = [m["id"] for m in found.get("messages", [])]
+    rows = []
+    for message_id in ids[:read]:
+        m = _call(gmail.users().messages().get(userId="me", id=message_id, format="metadata",
+                                               metadataHeaders=["From", "Subject"]))
+        headers = m.get("payload", {}).get("headers", [])
+        name, address = parseaddr(_header(headers, "From"))
+        subject = _one_line(_header(headers, "Subject"), 150)
+        if looks_like_security_code(subject, _one_line(m.get("snippet", ""), 200)):
+            subject = None
+        rows.append((message_id, _one_line(name or address, 60), subject))
+    return ids, rows
 
 
 def _decode(data):
@@ -378,6 +399,14 @@ def details_event(a):
     return f"Title: {a['title']}\nStarts: {_nice_time(a['start'])}\nEnds: {_nice_time(a['end'])}\nCalendar: primary"
 
 
+def events_between(begin, finish):
+    """The primary calendar's events, as Google gives them, in order of start."""
+    result = _call(_calendar().events().list(
+        calendarId="primary", timeMin=begin.isoformat(), timeMax=finish.isoformat(),
+        singleEvents=True, orderBy="startTime", maxResults=25))
+    return result.get("items", [])
+
+
 def list_events(start_date="", days=1):
     zone = _local_zone()
     try:
@@ -385,12 +414,8 @@ def list_events(start_date="", days=1):
     except ValueError:
         raise ToolError("The date must look like 2026-12-03.") from None
     begin = datetime.combine(first, time.min, tzinfo=zone)
-    finish = begin + timedelta(days=days)
-    result = _call(_calendar().events().list(
-        calendarId="primary", timeMin=begin.isoformat(), timeMax=finish.isoformat(),
-        singleEvents=True, orderBy="startTime", maxResults=25))
     lines = []
-    for event in result.get("items", []):
+    for event in events_between(begin, begin + timedelta(days=days)):
         start = event.get("start", {})
         end = event.get("end", {})
         if "dateTime" in start:

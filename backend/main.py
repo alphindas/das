@@ -70,6 +70,9 @@ def main():
         from backend.observability import console_log
         console_log.install(config.BACKEND_LOG)
     print(f"[DAS] Starting (process {os.getpid()}).")
+    from backend import net                       # before any network client is made
+    if net.install(config.PREFER_IPV4):
+        print("[DAS] network: preferring IPv4")
 
     problems = preflight(config.PROJECT_DIR / ".env", config.get_key)
     if problems:
@@ -99,6 +102,8 @@ def main():
         on_wifi_on=assistant.wifi_on_from_tray,
         on_conversation_end=assistant.close_conversation,
         on_conversation_setting=assistant.set_conversation,
+        get_memory=assistant.memory_message,
+        on_memory_forget_all=assistant.forget_everything,
     )
     assistant.attach_ui(ui)
     ui.on_client_change = lambda count: print(f"[DAS] UI connections: {count}")

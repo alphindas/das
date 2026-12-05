@@ -411,3 +411,12 @@ def test_null_is_still_refused_where_it_is_not_allowed(calendar, tmp_path):
                  {"title": "x", "start": "2026-12-04T15:00", "end": 5}):
         assert Executor().run_call("create_event", json.dumps(args), ctx).startswith("Error")
     assert not asked and not calendar.calls
+
+
+def test_a_google_timeout_says_so():
+    class Slow:
+        def execute(self):
+            raise TimeoutError("timed out")
+
+    with pytest.raises(ToolError, match="did not answer in time"):
+        mc._call(Slow())

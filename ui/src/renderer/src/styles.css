@@ -456,6 +456,14 @@ svg path {
   color: var(--text);
 }
 
+.text-button.danger {
+  color: #ff6b6b;
+}
+
+.text-button:disabled {
+  opacity: 0.4;
+}
+
 .panel-body {
   flex: 1;
   overflow-y: auto;

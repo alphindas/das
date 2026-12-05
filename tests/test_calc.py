@@ -233,7 +233,7 @@ def test_convert_says_that_cent_is_land_and_needs_no_web_search(route):
     described = {s["function"]["name"]: s["function"]["description"] for s in Executor().schemas(route)}
     text = described["convert"]
     assert "never by web search" in text and "land in cent and acre" in text
-    assert "1 cent = 1/100 acre" in text
+    assert "1/100" not in text          # given the factor, the model worked the sum out itself
 
 
 # ---------- through the executor ----------

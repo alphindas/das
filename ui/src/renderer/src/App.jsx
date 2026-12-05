@@ -172,6 +172,12 @@ export default function App() {
     }
   }, [status, settings?.conversation])
 
+  // Confirmed in Settings; the backend then sends the new count.
+  const forgetEverything = useCallback(() => {
+    const sent = sourceRef.current?.send({ type: 'memory_forget_all', confirmed: true })
+    if (!sent) dispatch({ type: 'disconnected' })
+  }, [])
+
   const sendText = useCallback(
     (text) => Boolean(sourceRef.current?.send({ type: 'text', text, speak: settings?.speakTyped === true })),
     [settings?.speakTyped]
@@ -249,7 +255,12 @@ export default function App() {
         />
       )}
       {openPanel === 'settings' && settings && (
-        <Settings settings={settings} onClose={() => setOpenPanel(null)} />
+        <Settings
+          settings={settings}
+          memories={status === 'online' ? ui.memories : null}
+          onForgetEverything={forgetEverything}
+          onClose={() => setOpenPanel(null)}
+        />
       )}
     </div>
   )

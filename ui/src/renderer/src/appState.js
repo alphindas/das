@@ -23,6 +23,7 @@ export const initialUiState = {
   usage: null, // Sarvam estimate and Groq model status, for the side panel
   alert: null, // what is ringing: { id, kind, text }
   followUp: false, // conversation mode: waiting for your next request, no wake word needed
+  memories: null, // how many things DAS remembers (null: not told yet)
   approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
@@ -123,6 +124,9 @@ function applyMessage(ui, message) {
     case 'follow_up':
       return { ...ui, followUp: message.on === true }
 
+    case 'memory':
+      return { ...ui, memories: Number.isInteger(message.count) && message.count >= 0 ? message.count : null }
+
     case 'alert_end':
       return ui.alert?.id === message.id ? { ...ui, alert: null } : ui
 
@@ -177,6 +181,7 @@ export function uiReducer(ui, action) {
         notice: '', // asked again by the backend when we reconnect
         alert: null, // also sent again, if it is still ringing
         followUp: false,
+        memories: null,
         approvals: ui.approvals.map((a) =>
           a.status === 'pending' || a.status === 'sending' ? { ...a, status: 'expired' } : a
         )

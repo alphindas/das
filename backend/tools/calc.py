@@ -296,10 +296,11 @@ TOOLS = [
     ),
     Tool(
         name="convert", group="calc", risk="read", icon="pc", func=convert, wants_ctx=True,
-        # "How many cents is 2 acres?" was searched on the web: say that cent is land here.
-        description=("Convert units or money, never by web search. Units in English (km, kg, celsius, "
-                     "sq ft; land in cent and acre, 1 cent = 1/100 acre); currencies as 3-letter "
-                     "codes (INR, AED, USD)."),
+        # "How many cents is 2 acres?" was searched on the web, then (when the description gave the
+    # factor) worked out by the model itself: say that cent is land, never what it is worth.
+        description=("Convert units or money, never by web search. Call it even when you know the answer. "
+                     "Units in English (km, kg, celsius, sq ft; land in cent and acre, as in Kerala); "
+                     "currencies as 3-letter codes (INR, AED, USD)."),
         parameters={"type": "object", "properties": {
             "value": {"type": ["number", "string"], "maxLength": 60},
             "from_unit": {"type": "string", "maxLength": 40},

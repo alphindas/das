@@ -41,7 +41,8 @@ class UiServer:
     def __init__(self, on_approve, waiting_approvals, get_levels,
                  dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
                  on_alert_action=None, get_alerts=None, on_text=None, on_choose=None, on_wifi_on=None,
-                 on_conversation_end=None, on_conversation_setting=None):
+                 on_conversation_end=None, on_conversation_setting=None, get_memory=None,
+                 on_memory_forget_all=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -55,6 +56,8 @@ class UiServer:
         on_wifi_on(): optional; the tray item "Turn Wi-Fi on".
         on_conversation_end(): optional; the window was closed: stop listening for follow-ups.
         on_conversation_setting(on): optional; "Keep listening after a reply".
+        get_memory(): optional; returns the "memory" message (how many are saved).
+        on_memory_forget_all(): optional; "Forget everything", confirmed in Settings.
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
@@ -68,6 +71,8 @@ class UiServer:
         self._on_wifi_on = on_wifi_on               # tray: "Turn Wi-Fi on"
         self._on_conversation_end = on_conversation_end          # the window was closed
         self._on_conversation_setting = on_conversation_setting  # the Settings switch
+        self._get_memory = get_memory
+        self._on_memory_forget_all = on_memory_forget_all
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -206,6 +211,9 @@ class UiServer:
             if self._get_usage:
                 usage = await asyncio.to_thread(self._get_usage)
                 await ws.send(json.dumps(usage, ensure_ascii=False))
+            if self._get_memory:
+                memory = await asyncio.to_thread(self._get_memory)
+                await ws.send(json.dumps(memory, ensure_ascii=False))
             if self._get_alerts:
                 for message in await asyncio.to_thread(self._get_alerts):
                     await ws.send(json.dumps(message, ensure_ascii=False))
@@ -263,6 +271,9 @@ class UiServer:
         elif (message.get("type") == "conversation" and isinstance(message.get("on"), bool)
               and self._on_conversation_setting):
             self._on_conversation_setting(message["on"])
+        elif (message.get("type") == "memory_forget_all" and message.get("confirmed") is True
+              and self._on_memory_forget_all):
+            self._on_memory_forget_all()
         elif (message.get("type") == "alert_action" and isinstance(message.get("id"), str)
               and message.get("action") in ("stop", "snooze") and self._on_alert_action):
             self._on_alert_action(message["id"], message["action"])

@@ -1219,3 +1219,125 @@ playing video. Voice test not done. No live calls. Not committed.
 - A reply that read a YouTube title has read outside text: a further local action in the same
   request asks first.
 - A barge-in still needs the wake word.
+
+## Block 3: memory and morning briefing (2026-12-04)
+
+**State:** built, unit tests pass (search model, Gmail, calendar, GitHub, weather and Credential
+Manager are faked). Tried for real, on this PC only: the model download, the threshold tuning,
+and save / search / delete with the real model with the network blocked. **Not tried:** anything
+by voice, a real briefing, a GitHub token. No Groq calls. Not committed. The 2b + 2c eval has not
+run yet, so one eval covers 2b + 2c + 3.
+
+**Decided (Alphin)**
+- fp32 model file (changed to int8 after measuring, see "int8" below). First wake from 8:00 to 12:00: answer first, then the briefing. Briefing worded
+  by a code template. Any 9+ digit run refused. "Forget everything" only in Settings, never by
+  voice. Default job senders, editable in `.env`.
+- "note that" is not a remember word: notes and memory stay separate.
+- The job-mail query also leaves out promotions and social mail.
+
+**Memory**
+- Saved only when your own words ask ("remember", "don't forget", "keep in mind", Malayalam
+  forms). Checked in code, so the model cannot save by itself.
+- Never stored: passwords, PINs, card and ID numbers, security codes, 9+ digit runs. A request
+  that holds the secret itself is refused before it reaches the model, the history or the log
+  (speech-to-text has already heard it).
+- `data/memory.db`: SQLite + sqlite-vec. multilingual-e5-small through fastembed, local.
+- Up to 3 close memories go into the note after the history, so Groq's cached part is unchanged.
+- "Forget that" asks, deletes for real (`secure_delete`; checked: text and vector bytes gone) and
+  clears the chat history, which still said it.
+- Alternatives: the model decides what to save (surprises, privacy); cloud embeddings (sends
+  memories out); keyword search only (no English <-> Malayalam).
+
+**Morning briefing**
+- Events, today's reminders, important unread mail (sender + subject), job mail, GitHub,
+  weather; gathered in parallel with 5 s each. Nothing goes to Groq. Spoken part at most 650
+  characters (about Rs 2); the rest is on screen. GitHub titles are shown, not spoken.
+- GitHub: classic token in Windows Credential Manager; the setup command refuses any scope other
+  than `notifications`.
+
+**Measured**
+**int8 instead of fp32 (Alphin's rule: switch if int8 finds at least 17/22 with RAM well under fp32)**
+
+CPU: Intel i5-12450H. It has AVX2 and **no AVX-512, so no AVX512-VNNI**. The int8 file runs
+anyway: ONNX Runtime picks its AVX2 code at run time. (This CPU generation also has the 256-bit
+AVX-VNNI instructions according to Intel; not checked here.) Without VNNI, int8 results can
+differ slightly from another PC, so the numbers below are for this one.
+
+Measured on this PC, 4 threads, one process per model:
+
+| | fp32 | **int8** |
+|---|---|---|
+| file | 470 MB | **118 MB** |
+| RAM added when loaded | 788 MB | **438 MB** |
+| load | 1.7 s | 0.9 s |
+| one sentence (median / p95) | 5.6 / 6.9 ms | 3.2 / 4.1 ms |
+| right fact ranked first | 20/22 | 18/22 |
+
+10 facts, 22 English/Malayalam questions, 20 ordinary requests. "Found" = the right fact is in
+the top 3 and at or above the threshold, which is what DAS attaches.
+
+| threshold | fp32 found | fp32 ordinary with a memory | int8 found | int8 ordinary with a memory |
+|---|---|---|---|---|
+| 0.80 | 21 | 10/20 | 20 | 10/20 |
+| 0.81 | 20 | 7/20 | 19 | 8/20 |
+| **0.82** | 19 | 5/20 | **19** | **5/20** |
+| 0.83 | 17 | 3/20 | 17 | 3/20 |
+| 0.84 | 13 | 2/20 | 14 | 2/20 |
+| 0.85 | 13 | 1/20 | 13 | 1/20 |
+
+**Threshold stays 0.82.** Going to 0.83 loses two right answers (one English, one Malayalam) to
+spare two ordinary requests an extra memory; 0.84 loses five. A missed memory makes DAS say it
+does not know; an extra one costs about 50 tokens and is marked "use only if relevant". At 0.82:
+English 10/13, Malayalam 9/9; on average 0.45 memories attached to an ordinary request (0.2 at
+0.83). The scores are close together, the set is small, and it is the same set used to choose.
+
+A memory lookup in DAS took 30-45 ms with fp32 (not re-measured with int8), only once something
+is saved.
+- Schemas: basic 31 -> 35 tools (11,342 characters), full 36 -> 40 (14,051); about +250 tokens
+  with the prompt rule (estimate; measured by the eval).
+- Packages: `sqlite-vec` 0.1.9, `fastembed` 0.9.1. fastembed moved `huggingface_hub` from 2.5.0 to
+  1.33.0; `pip check` is clean and offline speech-to-text still loads.
+
+**Chosen while building (Alphin can change)**
+- A reply made with a remembered fact is hidden from the log; your own words are still logged
+  (hiding both would have hidden a quarter of ordinary requests).
+- With a memory next to the question AND outside text in the turn, anything that sends data out
+  asks first.
+- "Forget that" = the newest memory. "Forget everything" also clears the chat history.
+- Today's reminders include alarms, not timers. Job mail is not repeated as important mail.
+- `DAS_MORNING_BRIEFING=0` turns the automatic one off.
+
+**Known limits**
+- A secret spoken in words that speech-to-text writes as words is not caught. A seat or part
+  number that looks like a passport number is refused.
+- Mail counts stop at 10. "Important" is Gmail's own marker. "Job mail" also includes job-site
+  alerts, not only replies.
+- The Malayalam wording and remember words need a native check.
+
+## Block 3 fixes (5 Dec 2026)
+
+**Causes found**
+- IPv6 connections hang on this PC (every IPv6 connect timed out; IPv4 took 20-80 ms). Google
+  token refresh took 22 s, then httplib2 gave up on the first IPv6 timeout without trying IPv4:
+  the briefing's calendar and mail failed. The login itself was fine. The Groq SDK spent 2 x 5 s
+  on IPv6: the 10.9 s first token. Block 3's own work before the Groq call is about 10-25 ms.
+- Detail lines came 39 s late because the briefing stops waiting at 5 s but the threads ran on.
+- "What do you know about me?": the system prompt already says who the user is, and the recall
+  description did not mention that question. "Forget that" had no earlier turn in the eval.
+- "How many cents is 2 acres?": the description gave the factor, so the model did the sum itself.
+
+**Decided**
+- `backend/net.py` puts IPv4 first for DAS's own connections; IPv6 is never removed. Switch
+  `DAS_PREFER_IPV4` (default 1). Alternatives: change the Windows prefix policy (affects every
+  program); log only and keep failing.
+- The briefing logs the error type with a short reason, and says when a source was left out and
+  when it finished late. A login problem (`GoogleLoginExpired`) is said as "Google sign-in
+  expired, please re-login"; a network problem is still "I couldn't reach".
+- recall, convert and the memory and sums rules are worded more firmly. The sums sentence is only
+  about changing one unit or currency into another, so timers and volume are not covered.
+- Evals: a command may have `history`; a miss keeps the first 120 characters the model said.
+- Cost: about +100 prompt tokens per first call (estimate; the eval measures it).
+
+**Not yet proven:** nothing here has been tried on the live model or by voice.
+
+**Eval rerun:** `python -m evals.run_evals --runs 1 --ids 21,23,24,39,43,54,55,57,58,59,63,77,78,79,80,81,82,84`

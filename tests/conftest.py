@@ -20,6 +20,8 @@ def no_real_state_files(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "SARVAM_USAGE_FILE", tmp_path / "usage.json")
     monkeypatch.setattr(config, "EVERYDAY_DB", tmp_path / "everyday.db")
     monkeypatch.setattr(config, "FX_CACHE_FILE", tmp_path / "fx_rates.json")
+    monkeypatch.setattr(config, "MEMORY_DB", tmp_path / "memory.db")
+    monkeypatch.setattr(config, "BRIEFING_STATE_FILE", tmp_path / "briefing_state.json")
     monkeypatch.setattr(failover, "_health", failover.SarvamHealth(SarvamUsage()))
 
 
@@ -106,6 +108,80 @@ def call(clock):
         return executor.run_call(name, json.dumps(args or {}), ctx), asked, ctx
 
     return run
+
+
+class FakeEmbed:
+    """Stands in for the memory search model: a bag of words, so texts that share words are close."""
+
+    def __init__(self):
+        self.ready = True
+        self.installed = True
+        self.asked = []              # (text, kind)
+
+    def vector(self, text, kind="query", wait=True):
+        import hashlib
+
+        import numpy as np
+
+        from backend.tools.pick import plain_words
+
+        if not self.ready:
+            return None
+        self.asked.append((text, kind))
+        found = np.zeros(384, dtype=np.float32)
+        for word in plain_words(text):
+            found[int(hashlib.sha256(word.encode()).hexdigest(), 16) % 384] += 1
+        return found / (np.linalg.norm(found) or 1)
+
+
+class FakeKeyring:
+    def __init__(self):
+        import keyring.errors
+
+        self.errors = keyring.errors
+        self.saved = {}
+
+    def get_password(self, service, name):
+        return self.saved.get((service, name))
+
+    def set_password(self, service, name, value):
+        self.saved[(service, name)] = value
+
+    def delete_password(self, service, name):
+        if self.saved.pop((service, name), None) is None:
+            raise self.errors.PasswordDeleteError()
+
+
+@pytest.fixture(autouse=True)
+def memory_model(monkeypatch):
+    """Tests never load the real model, and the automatic briefing is off unless a test wants it."""
+    from backend import config
+    from backend.memory import embed
+
+    fake = FakeEmbed()
+    monkeypatch.setattr(embed, "vector", fake.vector)
+    monkeypatch.setattr(embed, "load", lambda: fake.ready)
+    monkeypatch.setattr(embed, "load_in_background", lambda then=None: None)
+    monkeypatch.setattr(embed, "is_installed", lambda: fake.installed)
+    monkeypatch.setattr(config, "BRIEFING_AUTO", False)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def no_real_briefing(monkeypatch):
+    """Tests never read the real GitHub token, Gmail, calendar or weather for a briefing."""
+    from backend.briefing import github
+    from backend.tools import weather
+
+    keys = FakeKeyring()
+    monkeypatch.setattr(github, "keyring", keys)
+
+    def no(*args, **kwargs):
+        raise AssertionError("a test tried to reach a real service")
+
+    monkeypatch.setattr(github.requests, "get", no)
+    monkeypatch.setattr(weather, "today_numbers", no)
+    return keys
 
 
 class FakeWindows:

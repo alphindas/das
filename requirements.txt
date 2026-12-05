@@ -30,3 +30,5 @@ winrt-Windows.Media.Control==4!10.0.28000.2957
 winrt-Windows.Media.Ocr==4!10.0.28000.2957
 winrt-Windows.Storage.Streams==4!10.0.28000.2957
 uiautomation==2.0.29
+sqlite-vec==0.1.9
+fastembed==0.9.1

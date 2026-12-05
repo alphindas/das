@@ -1,5 +1,7 @@
 // Settings. The desktop ones work now. The voice ones need the Phase 2 backend.
 
+import { useState } from 'react'
+
 function Toggle({ label, hint, checked, disabled, onChange }) {
   return (
     <label className={disabled ? 'setting disabled' : 'setting'}>
@@ -14,6 +16,46 @@ function Toggle({ label, hint, checked, disabled, onChange }) {
         onChange={(event) => onChange(event.target.checked)}
       />
     </label>
+  )
+}
+
+// "Forget everything" exists only here, never by voice, and asks once more.
+function Memory({ count, onForgetEverything }) {
+  const [asking, setAsking] = useState(false)
+  const things = count === 1 ? '1 thing' : `${count} things`
+
+  return (
+    <section className="panel-section">
+      <h2>Memory</h2>
+      <div className="setting">
+        <span>
+          {count === null ? 'Not connected' : `DAS remembers ${things}`}
+          <small>Say “what do you know about me” to hear them, “forget that” to delete one.</small>
+        </span>
+      </div>
+      {asking && count > 0 ? (
+        <div className="setting">
+          <span>Delete all {things} for good?</span>
+          <button
+            type="button"
+            className="text-button danger"
+            onClick={() => {
+              setAsking(false)
+              onForgetEverything()
+            }}
+          >
+            Delete all
+          </button>
+          <button type="button" className="text-button" onClick={() => setAsking(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="text-button" disabled={!count} onClick={() => setAsking(true)}>
+          Forget everything…
+        </button>
+      )}
+    </section>
   )
 }
 
@@ -33,7 +75,7 @@ const HOTKEY_CHOICES = [
   ['off', 'Off']
 ]
 
-export default function Settings({ settings, onClose }) {
+export default function Settings({ settings, memories, onForgetEverything, onClose }) {
   const set = (key) => (value) => window.das.setSetting(key, value)
 
   return (
@@ -84,6 +126,8 @@ export default function Settings({ settings, onClose }) {
             onChange={set('conversation')}
           />
         </section>
+
+        <Memory count={memories} onForgetEverything={onForgetEverything} />
 
         <section className="panel-section">
           <h2>Typing</h2>

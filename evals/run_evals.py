@@ -8,6 +8,7 @@ not clear, that command is "not measured".)
 
 IMPORTANT
 - Tools are NEVER run. Only the model's first choice is looked at.
+- A command may have "history": earlier {"role", "content"} messages, for "forget that".
 - These are TEXT-level evals: the command is given as text. They say nothing about speech
   recognition. STT accuracy (especially Malayalam) is measured in Phase 9.
 - Each command is run several times (default 3), because the model is not deterministic.
@@ -32,7 +33,7 @@ from pathlib import Path
 
 from groq import Groq, RateLimitError
 
-from backend import config
+from backend import config, net
 from backend.brain import router
 from backend.brain.prompts import build_system_prompt, build_time_note
 from backend.tools.executor import Executor
@@ -42,6 +43,7 @@ EVALS_DIR = Path(__file__).resolve().parent
 NOT_MEASURED = "not_measured"      # the call hit the rate limit; it says nothing about the model
 PAUSE_SECONDS = 1.0                # between calls, to stay under the limit
 MAX_RATE_RETRIES = 4               # waits for one call before giving up on it
+SAID_CHARS = 120                   # how much of a wrong reply is kept with a miss
 MAX_WAIT_SECONDS = 90              # a longer wait (for example "try again in 3 hours") is not worth it
 INVALID_IF_MORE_THAN = 0.20        # share of not-measured calls that makes the whole run invalid
 GIVE_UP_AFTER_IN_A_ROW = 3         # this many not-measured calls in a row: the quota is gone, stop
@@ -74,7 +76,7 @@ def retry_after_seconds(error):
         return None
 
 
-def ask(client, model, route, text, executor, sleep=time.sleep):
+def ask(client, model, route, text, executor, sleep=time.sleep, history=()):
     """One model, one command. Returns (answer_text, calls), or NOT_MEASURED / "error:<Name>"."""
     rate_waits = 0
     other_failures = 0
@@ -82,7 +84,9 @@ def ask(client, model, route, text, executor, sleep=time.sleep):
         try:
             response = client.chat.completions.create(
                 model=model,
+                # the same order as Agent._messages(): history, then the time note, then the question
                 messages=[{"role": "system", "content": build_system_prompt(route)},
+                          *history,
                           {"role": "system", "content": build_time_note(text)},
                           {"role": "user", "content": text}],
                 tools=executor.schemas(route), tool_choice="auto", stream=False,
@@ -116,10 +120,10 @@ def ask(client, model, route, text, executor, sleep=time.sleep):
             sleep(2 * other_failures)
 
 
-def first_tool_choice(client, text, executor=None, sleep=time.sleep, info=None):
+def first_tool_choice(client, text, executor=None, sleep=time.sleep, info=None, history=()):
     """The name of the first tool DAS would call for this text, "none" if it just talks,
     NOT_MEASURED if the rate limit did not let the call through, or "error:<Name>".
-    info: a dict that receives the route, model and escalation reason."""
+    info: a dict that receives the route, model, escalation reason and the start of what was said."""
     executor = executor or Executor()
     info = {} if info is None else info
     route, _ = router.pick_route(text)
@@ -127,13 +131,14 @@ def first_tool_choice(client, text, executor=None, sleep=time.sleep, info=None):
     while True:
         model = router.chain(route)[0]
         info["model"] = model
-        reply = ask(client, model, route, text, executor, sleep)
+        reply = ask(client, model, route, text, executor, sleep, history)
         if isinstance(reply, str):
             return reply
         problem = "badly formed tool call" if reply is None else (
             router.check_first_reply(*reply, executor) if route == router.SMALL else None)
         if problem is None:
-            calls = reply[1]
+            said, calls = reply
+            info["said"] = said[:SAID_CHARS]
             return calls[0]["name"] if calls else "none"
         info["escalated"] = problem
         route = router.BIG
@@ -163,7 +168,9 @@ def summarize(commands, results, details=None):
     for i, c in enumerate(commands):
         got = [results[r][i] for r in range(runs)]
         if any(g != c["expected"] and g != NOT_MEASURED for g in got):
-            misses.append({"id": c["id"], "text": c["text"], "expected": c["expected"], "got": got})
+            said = [details[r][i].get("said", "") for r in range(runs)] if details else []
+            misses.append({"id": c["id"], "text": c["text"], "expected": c["expected"], "got": got,
+                           "said": said})
     calls = len(commands) * runs
     not_measured = sum(g == NOT_MEASURED for run in results for g in run)
     return {
@@ -174,7 +181,7 @@ def summarize(commands, results, details=None):
         "accuracy_max": max(scored) if scored else None,
         "per_run": per_run, "misses": misses,
         "escalations": sum(bool(d.get("escalated")) for run in details or [] for d in run),
-        "routing": [{"run": r + 1, "id": commands[i]["id"], **d}
+        "routing": [{"run": r + 1, "id": commands[i]["id"], **{k: v for k, v in d.items() if k != "said"}}
                     for r, run in enumerate(details or []) for i, d in enumerate(run) if d],
     }
 
@@ -227,7 +234,8 @@ def collect(client, commands, runs, executor=None, pause=PAUSE_SECONDS, sleep=ti
         for i, c in enumerate(commands):
             info = {}
             try:
-                choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info)
+                choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info,
+                                           history=c.get("history", ()))
             except DailyLimit as limit:
                 done = sum(g != NOT_MEASURED for row in results for g in row)
                 reset = "" if limit.wait is None else f" Groq says to retry in {limit.wait / 60:.0f} minutes."
@@ -252,6 +260,7 @@ def main():
     parser.add_argument("--ids", help="only these commands, for example 3,7,23")
     args = parser.parse_args()
 
+    net.install(config.PREFER_IPV4)       # or the first call can spend 10 s on dead IPv6
     commands = load_commands()
     if args.ids:
         commands = only(commands, args.ids)
@@ -290,7 +299,7 @@ def main():
         if row.get("escalated"):
             print(f"  ESCALATED #{row['id']} (run {row['run']}): {row['escalated']}")
     for miss in report["misses"]:
-        print(f"  MISS #{miss['id']} {miss['text']!r}: expected {miss['expected']}, got {miss['got']}")
+        print(f"  MISS #{miss['id']} {miss['text']!r}: expected {miss['expected']}, got {miss['got']}, said {miss['said']}")
     print("Text-level eval: tools were not run and speech recognition is not tested (that is Phase 9).")
     print(f"saved {save_results(report).name}")
 

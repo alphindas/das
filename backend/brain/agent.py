@@ -17,12 +17,13 @@ from backend.brain.live_state import without_old_answers
 from backend.brain.prompts import build_system_prompt, build_time_note
 from backend.brain.sentences import SentenceSplitter, ThinkFilter
 from backend.errors import BUSY_TEXT, RATE_LIMIT_TEXT
+from backend.memory import store
 
 HISTORY_MESSAGES = 12                       # never send more history than this...
 HISTORY_KEEP = 6                            # ...and when it is full, cut down to this in one go
 # Tools that finish at once: whatever the model says BEFORE calling them is dropped, so you
 # hear one confirmation, not two.
-QUIET_GROUPS = ("pc", "reminders", "notes", "system", "calc", "windows", "media")
+QUIET_GROUPS = ("pc", "reminders", "notes", "system", "calc", "windows", "media", "memory", "briefing")
 OLD_REPLY_CHARS = 400                       # older replies of DAS are cut to this
 MAX_ROUNDS = config.MAX_TOOL_CALLS + 3      # a safety net; the tool limit normally ends it first
 SHORT_WAIT_SECONDS = 5                      # a per-minute limit this short is simply waited out
@@ -38,6 +39,7 @@ class Agent:
     limits = None       # which models have used up their day (router.Limits)
     last_turn = None    # route, model and token counts of the latest turn, for the logs
     history_start = 0   # the first message of the history that is still sent
+    _memories = ()      # remembered facts close to the current question
 
     def __init__(self, limits=None):
         # max_retries=0: the SDK would otherwise sit and retry a rate limit by itself.
@@ -81,7 +83,7 @@ class Agent:
                 message = {**message, "content": text[:OLD_REPLY_CHARS] + "…"}
             trimmed.append(message)
         question = next((m["content"] for m in reversed(recent) if m["role"] == "user"), "")
-        note = {"role": "system", "content": build_time_note(question)}
+        note = {"role": "system", "content": build_time_note(question, memories=self._memories)}
         if trimmed and trimmed[-1]["role"] == "user":
             trimmed.insert(len(trimmed) - 1, note)
         else:
@@ -108,6 +110,9 @@ class Agent:
             self.limits = router.Limits()
         stats = self.last_turn = {"route": route, "route_reason": why, "model": None, "models": [], "escalated": None,
                                   "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}
+        self._memories = store.relevant(question) if question else []
+        if self._memories and ctx is not None:
+            ctx.used_memory = True                      # keep this turn's words off the console
         messages = self._messages(route)
         seen_first = [False]
 

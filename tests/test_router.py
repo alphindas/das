@@ -63,7 +63,7 @@ def test_everything_before_the_history_is_identical_at_different_times(monkeypat
     agent = Agent.__new__(Agent)
     agent.history = [{"role": "user", "content": "hi"}]
     notes = iter(["note one", "note two"])
-    monkeypatch.setattr(agent_module, "build_time_note", lambda text: next(notes))
+    monkeypatch.setattr(agent_module, "build_time_note", lambda text, memories=(): next(notes))
     first, second = agent._messages("small"), agent._messages("small")
     assert first[0] == second[0] and first[1] != second[1]
     assert first[1]["content"] == "note one" and first[-1] == {"role": "user", "content": "hi"}

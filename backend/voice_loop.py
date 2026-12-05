@@ -7,6 +7,9 @@ Conversation mode: after a request that started with the wake word, DAS keeps li
 next one after each reply (follow_up). Each round is still one request and one reply. It ends
 when you say so ("thank you"), close the window, stay quiet for 120 s, or something else needs
 DAS (an alarm, a typed request, a video starting).
+
+Morning briefing (backend/briefing/daily.py): on "good morning", or after the first request that
+started with the wake word between 8 and 12, once a day.
 """
 
 import queue
@@ -23,13 +26,16 @@ from backend.audio.stt import speech_to_text
 from backend.audio.wake import is_wake_word, load_wake_model, wait_for_wake_word
 from backend.brain import router
 from backend.brain.agent import Agent
+from backend.briefing import daily
 from backend.conversation import Conversation, is_end, why_ignore
 from backend.errors import console_line, friendly_message
+from backend.memory import embed, sensitive, store
 from backend.observability.latency import TurnTimer
 from backend.safety.approve import ApprovalGate
 from backend.scheduler import Scheduler
 from backend.tools import google_auth, windows_settings
 from backend.tools.executor import Executor
+from backend.tools.memory_tools import wants_remember
 from backend.turn import ECHO_MARGIN_SECONDS, Turn
 
 ERROR_SHOW_SECONDS = 2.0     # how long the orb stays in the error state
@@ -72,6 +78,7 @@ class Assistant:
         self.close_requested = threading.Event()    # the window was closed
         self.reply_ended_at = None                  # when DAS's last reply stopped sounding
         self.end_after_reply = None                 # why the last reply ends the conversation
+        self.briefing_pending = False               # give it after the next answered request
 
     # ---------- talking to the UI ----------
     def attach_ui(self, ui):
@@ -95,6 +102,10 @@ class Assistant:
         elif health.usage.is_low():
             lines.append(f"Sarvam credits are low: about Rs {health.usage.remaining():.0f} left (estimate).")
         lines.append(self.limits.notice())
+        if not embed.is_installed():
+            lines.append("Memory search is basic until the model is downloaded: "
+                         "python -m backend.memory.models")
+        lines.append(daily.github_notice())
         if not (local_stt.is_installed() and local_tts.is_installed()):
             lines.append("Offline voice is not set up: python -m backend.audio.local_models")
         return " ".join(line for line in lines if line)
@@ -106,6 +117,25 @@ class Assistant:
         """The banner and the side panel's usage figures."""
         self.send({"type": "notice", "text": self.notices()})
         self.send(self.usage_message())
+        self.send(self.memory_message())
+
+    def memory_message(self):
+        """How many memories there are, for Settings."""
+        try:
+            number = store.count()
+        except Exception as e:
+            print(f"[DAS] Could not count the memories ({type(e).__name__}).")
+            number = 0
+        return {"type": "memory", "count": number}
+
+    def forget_everything(self):
+        """The Settings button (confirmed there). Called on the UI server's thread."""
+        number = store.delete_all()
+        agent = getattr(self, "agent", None)
+        if agent is not None:
+            agent.history.clear()                  # the chat so far still says some of it
+        print(f"[DAS] Forgot everything ({number} memories).")
+        self.send(self.memory_message())
 
     def missed_message(self):
         return {"type": "missed", "items": [{"id": row["id"], "text": alert_text.short_line(row)}
@@ -195,6 +225,7 @@ class Assistant:
         self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
         self.mic.watch_devices()
         self.scheduler.start()
+        embed.load_in_background(then=store.backfill)
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 
         barged_in = False
@@ -259,6 +290,7 @@ class Assistant:
             if took is None:
                 return self.ring_now() if self.scheduler.due_event.is_set() else self.respond_typed()
             timer.set("wake", took)
+            self.briefing_pending = daily.is_due()
             self.set_state("waking")
             time.sleep(WAKING_SECONDS)
             self.set_state("listening")
@@ -281,7 +313,13 @@ class Assistant:
                 self.end_conversation("goodbye")
                 return False, None
             self.conversation.request_answered()
-        return self.respond(timer, *heard)
+        outcome = self.respond(timer, *heard)
+        # The first request of the morning is answered first, then the briefing. Not after an
+        # interruption, a failure or a video.
+        if self.briefing_pending and not outcome[0] and self.end_after_reply is None and daily.is_due():
+            self.briefing_pending = False
+            return self.give_briefing(heard[1])
+        return outcome
 
     # ---------- conversation mode ----------
     def why_stop_listening(self):
@@ -431,11 +469,16 @@ class Assistant:
         self.reply_ended_at = self.end_after_reply = None
         if windows_settings.is_wifi_on_request(text):
             return self.answer_wifi_on(lang, silent)
+        if wants_remember(text) and sensitive.is_sensitive(text, strict=False):
+            return self.refuse_secret(lang, silent)         # never reaches the model or the log
         # A silent typed reply leaves the "you missed..." notice for the next spoken one.
         if self.scheduler.missed() and not silent:
             if self.tell_missed(lang):                 # you interrupted: listen again
                 return True, None
             speech_end_at = None                       # the wait was the notice, not DAS being slow
+        if daily.is_good_morning(text):
+            self.briefing_pending = False
+            return self.give_briefing(lang, text, silent)
 
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
                     self.send, timer, lang, speech_end_at, gate=self.gate, executor=self.executor,
@@ -457,11 +500,17 @@ class Assistant:
             else:
                 print(f"[You ({how})] {text}")
 
-        if turn.ctx.private:
+        # A reply made with a remembered fact may repeat it: your words are logged, not the reply.
+        if turn.ctx.private or getattr(turn.ctx, "used_memory", False):
             print("[DAS] (reply hidden: private turn)")
         else:
             print(f"[DAS] {result.spoken}{'…' if result.barge_in else ''}")
         self.reply_ended_at = result.sound_ended_at
+        if getattr(turn.ctx, "forgot", False):
+            self.agent.history.clear()             # the chat so far still says what was deleted
+        if getattr(turn.ctx, "full_caption", ""):
+            self.send({"type": "caption", "who": "das", "lang": lang, "final": True,
+                       "text": turn.ctx.full_caption})
         if getattr(turn.ctx, "end_conversation", False):
             self.end_after_reply = "media started"
         elif result.error is not None:
@@ -479,11 +528,56 @@ class Assistant:
             return True, (self.mic.recent() if config.BARGE_IN == "voice" else None)
         return False, None
 
+    # ---------- lines DAS words itself (no model) ----------
+    def refuse_secret(self, lang, silent):
+        """"Remember my password is ...": refused here, before the model or the history see it."""
+        lang = "ml-IN" if lang == "ml-IN" else "en-IN"
+        line = sensitive.REFUSAL[lang]
+        print("[You] (hidden: it holds something DAS does not keep)")
+        if silent:
+            self.send({"type": "caption", "who": "das", "text": line, "lang": lang, "final": True})
+            return False, None
+        return self.after_fixed(self.say(line, lang))
+
+    def give_briefing(self, lang, request=None, silent=False):
+        """The morning briefing. request: your words, if you asked for it. Returns
+        (barged_in, preroll)."""
+        lang = "ml-IN" if lang == "ml-IN" else "en-IN"
+        self.set_state("thinking")
+        made = daily.build(lang)
+        print(f"[DAS] Briefing: {made.counts}.")
+        if silent:
+            self.send({"type": "caption", "who": "das", "lang": lang, "final": True,
+                       "text": made.full_text or " ".join(made.sentences)})
+            result = None
+        else:
+            result = self.say(" ".join(made.sentences), lang, private=True)
+            if made.full_text:
+                self.send({"type": "caption", "who": "das", "lang": lang, "final": True,
+                           "text": made.full_text})
+        if result is None or result.spoken:           # interrupting it counts as given
+            daily.mark_given()
+            if request:
+                self.agent.add_user(request)
+            self.agent.add_assistant(daily.HISTORY_NOTE)      # not what was in it
+        self.refresh_ui()
+        return (False, None) if result is None else self.after_fixed(result)
+
+    def after_fixed(self, result):
+        """What a spoken fixed line leaves behind. Returns (barged_in, preroll)."""
+        self.reply_ended_at = result.sound_ended_at
+        if result.error is not None:
+            self.end_after_reply = "error"
+        if result.barge_in:
+            return True, (self.mic.recent() if config.BARGE_IN == "voice" else None)
+        return False, None
+
     # ---------- reminders, timers, alarms ----------
-    def say(self, line, lang):
-        """Speak one fixed sentence (no LLM). Returns the TurnResult."""
+    def say(self, line, lang, private=False):
+        """Speak one fixed text (no LLM). Returns the TurnResult. private: keep it off the log."""
         turn = Turn(self.agent, self.player, self.mic, self.wake, self.vad,
                     self.send, TurnTimer(), lang, gate=self.gate, executor=self.executor)
+        turn.ctx.private = private
         self.player.start()
         try:
             return turn.run(fixed_reply=line)

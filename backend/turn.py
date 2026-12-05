@@ -668,7 +668,8 @@ class Turn:
 
     def _report_error(self, error):
         self.send({"type": "state", "state": "error", "tool": None})   # first: other states clear the text
-        print(f"[DAS] Error: {console_line(error, self.ctx.private)}")     # full detail: console only
+        hide = self.ctx.private or getattr(self.ctx, "used_memory", False)
+        print(f"[DAS] Error: {console_line(error, hide)}")     # full detail: console only
         self.send({"type": "error", "message": friendly_message(error)})
 
     def _on_token(self):

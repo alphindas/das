@@ -75,3 +75,24 @@ def test_the_spoken_event_question_uses_a_12_hour_clock():
     question = describe_event({"title": "Dentist", "start": "2026-12-04T15:00:00+05:30",
                                "end": "2026-12-04T16:30:00+05:30"})
     assert "Fri 04 Dec 3:00 PM until 4:30 PM" in question and "15:00" not in question
+
+
+def test_the_memory_and_sums_rules():
+    from backend.tools import calc
+
+    for route in ("small", "big"):
+        prompt = build_system_prompt(route)
+        assert "ALWAYS call recall" in prompt
+        assert "from one unit or currency into another" in prompt
+    assert "1/100" not in next(t for t in calc.TOOLS if t.name == "convert").description
+
+
+def test_the_new_sums_sentence_does_not_cover_timers_or_volume():
+    """"set a timer for 10 minutes" and "volume to 50 percent" have a number and a unit but
+    change nothing from one unit into another."""
+    from backend.brain.prompts import _SUMS_RULE
+
+    sentence = _SUMS_RULE[_SUMS_RULE.index("Changing an amount"):].lower()
+    assert sentence.startswith("changing an amount from one unit or currency into another")
+    for word in ("timer", "alarm", "remind", "volume", "brightness", "percent", "minute", "number"):
+        assert word not in sentence

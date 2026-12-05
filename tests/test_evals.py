@@ -173,3 +173,21 @@ def test_the_prompt_size_of_the_first_call_is_noted(monkeypatch):
     run_evals.first_tool_choice(client, "hello", sleep=lambda s: None)
     run_evals.first_tool_choice(client, "hi again", sleep=lambda s: None)
     assert run_evals.TOKENS == {"small": 3501}
+
+
+def test_history_goes_before_the_time_note_and_a_miss_keeps_what_was_said():
+    client, sent = FakeClient(["none"]), []
+    reply = client.create
+
+    def keep(**kwargs):
+        sent.extend(kwargs["messages"])
+        return reply(**kwargs)
+
+    client.create = keep
+    command = next(c for c in run_evals.load_commands() if c["id"] == 81)
+    details = []
+    results, _ = run_evals.collect(client, [command], 1, pause=0, sleep=lambda s: None, details=details)
+    assert [m["role"] for m in sent] == ["system", "user", "assistant", "system", "user"]
+    assert sent[1] == command["history"][0] and sent[-1]["content"] == "Forget that"
+    report = run_evals.summarize([command], results, details)
+    assert report["misses"][0]["said"] == ["Sure."] and "said" not in report["routing"][0]

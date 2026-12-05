@@ -93,6 +93,21 @@ def weather(place="", day="today"):
     return f"I can't reach the weather service. This was read at {spoken_time(read_at)}: {old}"
 
 
+def today_numbers(place=""):
+    """For the morning briefing, which words it itself (also in Malayalam)."""
+    place = place.strip() or config.WEATHER_PLACE
+    key = place.casefold()
+    saved = _cache.get(key)
+    if saved is None or time.time() - saved[0] > FRESH_SECONDS:
+        saved = _cache[key] = _fetch(place)
+    _, name, data = saved
+    daily = data["daily"]
+    i = daily["time"].index(when.now().date().isoformat())
+    return {"place": name, "now": round(data["current"]["temperature_2m"]),
+            "code": daily["weather_code"][i], "high": round(daily["temperature_2m_max"][i]),
+            "rain": daily["precipitation_probability_max"][i]}
+
+
 TOOLS = [
     Tool(
         name="weather", group="weather", risk="read", icon="browser", func=weather, sends_out=True,
