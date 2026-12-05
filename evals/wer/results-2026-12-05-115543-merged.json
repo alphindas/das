@@ -1,0 +1,265 @@
+{
+  "engine": "sarvam saaras:v4",
+  "set": "main",
+  "merged_from": "results-2026-12-05-114204.json",
+  "measured_again": [
+    25
+  ],
+  "sentences": 30,
+  "words": 148,
+  "word_errors": 64,
+  "wer": 0.43243243243243246,
+  "cer": 0.3838973162193699,
+  "exact_sentences": 3,
+  "normalized": {
+    "sentences": 30,
+    "words": 139,
+    "word_errors": 6,
+    "wer": 0.04316546762589928,
+    "cer": 0.0111731843575419,
+    "exact_sentences": 25
+  },
+  "missing": [],
+  "clips": [
+    {
+      "number": 1,
+      "reference": "alarm വെക്കൂ 6 മണിക്ക്",
+      "heard": "അലാറം വെക്കൂ 6 മണിക്ക്.",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 959
+    },
+    {
+      "number": 2,
+      "reference": "10 minute timer വെക്കൂ",
+      "heard": "10 മിനിറ്റ് ടൈമർ വെക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 775
+    },
+    {
+      "number": 3,
+      "reference": "നാളെ രാവിലെ അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം",
+      "heard": "നാളെ രാവിലെ അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം.",
+      "lang": "ml-IN",
+      "wer": 0.0,
+      "ms": 952
+    },
+    {
+      "number": 4,
+      "reference": "ഇപ്പോൾ സമയം എത്രയായി",
+      "heard": "ഇപ്പോൾ സമയം എത്രയായി?",
+      "lang": "ml-IN",
+      "wer": 0.0,
+      "ms": 872
+    },
+    {
+      "number": 5,
+      "reference": "ഇന്ന് എറണാകുളത്തെ weather എങ്ങനെയുണ്ട്",
+      "heard": "ഇന്ന് എറണാകുളത്തെ വെതർ എങ്ങനെയുണ്ട്?",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 737
+    },
+    {
+      "number": 6,
+      "reference": "volume കുറച്ചു കൂട്ടൂ",
+      "heard": "വോളിയം കുറച്ച് കൂട്ടൂ.",
+      "lang": "ml-IN",
+      "wer": 0.6666666666666666,
+      "ms": 835
+    },
+    {
+      "number": 7,
+      "reference": "brightness 50 percent ആക്കൂ",
+      "heard": "ബ്രൈറ്റ്നസ് 50% ആക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 921
+    },
+    {
+      "number": 8,
+      "reference": "Chrome തുറക്കൂ",
+      "heard": "ക്രോം തുറക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 809
+    },
+    {
+      "number": 9,
+      "reference": "Notepad ഒന്ന് close ചെയ്യൂ",
+      "heard": "നോട്ട്പാഡ് ഒന്ന് ക്ലോസ് ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 915
+    },
+    {
+      "number": 10,
+      "reference": "ഒരു screenshot എടുക്കൂ",
+      "heard": "ഒരു സ്ക്രീൻഷോട്ട് എടുക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.3333333333333333,
+      "ms": 911
+    },
+    {
+      "number": 11,
+      "reference": "WiFi off ചെയ്യൂ",
+      "heard": "വൈഫൈ ഓഫ് ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.6666666666666666,
+      "ms": 775
+    },
+    {
+      "number": 12,
+      "reference": "battery എത്ര ബാക്കിയുണ്ട്",
+      "heard": "ബാറ്ററി എത്ര ബാക്കിയുണ്ട്?",
+      "lang": "ml-IN",
+      "wer": 0.3333333333333333,
+      "ms": 1262
+    },
+    {
+      "number": 13,
+      "reference": "YouTube ൽ പഴയ മലയാളം പാട്ടുകൾ play ചെയ്യൂ",
+      "heard": "യൂട്യൂബിൽ പഴയ മലയാളം പാട്ടുകൾ പ്ലേ ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.42857142857142855,
+      "ms": 1176
+    },
+    {
+      "number": 14,
+      "reference": "പാട്ട് ഒന്ന് pause ചെയ്യൂ",
+      "heard": "പാട്ട് ഒന്ന് പോസ് ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 1837
+    },
+    {
+      "number": 15,
+      "reference": "ഇന്നത്തെ പ്രധാന വാർത്തകൾ search ചെയ്യൂ",
+      "heard": "ഇന്നത്തെ പ്രധാന വാർത്തകൾ സെർച്ച് ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.2,
+      "ms": 1078
+    },
+    {
+      "number": 16,
+      "reference": "പാൽ വാങ്ങണം എന്ന് to-do list ൽ ചേർക്കൂ",
+      "heard": "പാൽ വാങ്ങണം എന്ന് ടു ഡു ലിസ്റ്റ് ചേർക്കുക.",
+      "lang": "ml-IN",
+      "wer": 0.625,
+      "ms": 1260
+    },
+    {
+      "number": 17,
+      "reference": "എന്റെ notes വായിച്ചു കേൾപ്പിക്കൂ",
+      "heard": "എന്റെ നോട്ട്സ് വായിച്ചു കേൾപ്പിക്കുക.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 1317
+    },
+    {
+      "number": 18,
+      "reference": "എന്റെ bike ന്റെ service March ൽ ആണെന്ന് ഓർത്തു വെക്കൂ",
+      "heard": "എന്റെ ബൈക്കിന്റെ സർവീസ് മാർച്ചിൽ ആണെന്ന് ഓർത്തു വയ്ക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.6666666666666666,
+      "ms": 1280
+    },
+    {
+      "number": 19,
+      "reference": "എന്റെ bike service എപ്പോഴാണ്",
+      "heard": "എന്റെ ബൈക്ക് സർവീസ് എപ്പോഴാണ്?",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 1188
+    },
+    {
+      "number": 20,
+      "reference": "പുതിയ email വല്ലതും വന്നിട്ടുണ്ടോ",
+      "heard": "പുതിയ ഇമെയിൽ വല്ലതും വന്നിട്ടുണ്ടോ?",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 1088
+    },
+    {
+      "number": 21,
+      "reference": "Priya ക്ക് ഞാൻ വൈകും എന്ന് email അയക്കൂ",
+      "heard": "പ്രിയയ്ക്ക് ഞാൻ വൈകും എന്ന് ഇമെയിൽ അയയ്ക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5714285714285714,
+      "ms": 1234
+    },
+    {
+      "number": 22,
+      "reference": "നാളത്തെ calendar ൽ എന്തൊക്കെയുണ്ട്",
+      "heard": "നാളത്തെ കലണ്ടറിൽ എന്തൊക്കെയുണ്ട്?",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 1250
+    },
+    {
+      "number": 23,
+      "reference": "Friday വൈകുന്നേരം 5 മണിക്ക് ഒരു meeting add ചെയ്യൂ",
+      "heard": "ഫ്രൈഡേ വൈകുന്നേരം 5 മണിക്ക് ഒരു മീറ്റിംഗ് ആഡ് ചെയ്യൂ.",
+      "lang": "ml-IN",
+      "wer": 0.375,
+      "ms": 1125
+    },
+    {
+      "number": 24,
+      "reference": "Rahul ന് WhatsApp ൽ ഒരു message തയ്യാറാക്കൂ",
+      "heard": "രാഹുലിന് വാട്സാപ്പിൽ ഒരു മെസ്സേജ് തയ്യാറാക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.7142857142857143,
+      "ms": 1838
+    },
+    {
+      "number": 25,
+      "reference": "250 ന്റെ 18 percent എത്രയാണ്",
+      "heard": "250-ന്റെ 18% എത്രയാണ്?",
+      "lang": "ml-IN",
+      "wer": 0.0,
+      "ms": 1299
+    },
+    {
+      "number": 26,
+      "reference": "100 dollar എത്ര രൂപയാണ്",
+      "heard": "100 ഡോളർ എത്ര രൂപയാണ്?",
+      "lang": "ml-IN",
+      "wer": 0.25,
+      "ms": 1145
+    },
+    {
+      "number": 27,
+      "reference": "Downloads folder ൽ resume file കണ്ടുപിടിക്കൂ",
+      "heard": "ഡൗൺലോഡ്സ് ഫോൾഡറിൽ റെസ്യൂം ഫയൽ കണ്ടുപിടിക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.8333333333333334,
+      "ms": 1161
+    },
+    {
+      "number": 28,
+      "reference": "എനിക്ക് പറ്റിയ Python jobs ഉണ്ടോ എന്ന് നോക്കൂ",
+      "heard": "എനിക്ക് പറ്റിയ പൈത്തൺ ജോബ്സ് ഉണ്ടോ എന്ന് നോക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 0.2857142857142857,
+      "ms": 1202
+    },
+    {
+      "number": 29,
+      "reference": "ക്ലോഡ് കോഡിനോട് DAS ലെ router explain ചെയ്യാൻ പറയൂ",
+      "heard": "ക്ലോഡ് കോഡിനോട് ദാസിലെ റൂട്ടർ എക്സ്പ്ലെയിൻ ചെയ്യാൻ പറയൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 1501
+    },
+    {
+      "number": 30,
+      "reference": "good morning, ഇന്നത്തെ briefing പറയൂ",
+      "heard": "ഗുഡ് മോർണിംഗ്, ഇന്നത്തെ ബ്രീഫിംഗ് പറയൂ.",
+      "lang": "ml-IN",
+      "wer": 0.6,
+      "ms": 1541
+    }
+  ]
+}

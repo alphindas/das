@@ -1,0 +1,19 @@
+{
+  "from": "results-2026-12-05-114204.json",
+  "raw": {
+    "sentences": 30,
+    "words": 148,
+    "word_errors": 66,
+    "wer": 0.44594594594594594,
+    "cer": 0.3943990665110852,
+    "exact_sentences": 2
+  },
+  "normalized": {
+    "sentences": 30,
+    "words": 139,
+    "word_errors": 7,
+    "wer": 0.050359712230215826,
+    "cer": 0.013407821229050279,
+    "exact_sentences": 24
+  }
+}

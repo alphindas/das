@@ -20,8 +20,10 @@ and YouTube; long-term memory and a morning briefing; job search with a tailored
 ## Numbers
 | What | Result | How it was measured |
 |---|---|---|
-| Right tool chosen | **TBD** % of 92 commands (date TBD) | `evals/run_evals.py`, one run, typed text: no speech, tools not run |
-| Malayalam word error rate | **TBD** % (CER **TBD** %) | 30 recorded commands, one speaker, Sarvam saaras:v4, `evals/wer/` |
+| Right tool chosen | **TBD** % of 102 commands (date TBD) | `evals/run_evals.py`, one run, text only (10 are real speech-to-text output); tools not run |
+| Malayalam word error rate, raw | **44.6 %** (CER 39.4 %) | 30 recorded commands, 148 words, one speaker, Sarvam saaras:v4, 5 Dec 2026, `evals/wer/` |
+| The same, normalized | **5.0 %** (CER 1.3 %) | English words written in Malayalam letters, and joined endings, count as right (**mapping fitted on these same clips** (`evals/wer/run_wer.py`, now frozen) |
+| Held-out: 10 new sentences, raw / normalized | **TBD** / **TBD** % | new Malayalam words, same English words as the mapping; `evals/wer/sentences_heldout.txt`, not yet recorded |
 | Stop talking -> first sound, p50 / p95 (since the IPv4 fix, 5 Dec 2026) | **TBD** / **TBD** ms, n = **TBD** | `evals/latency_report.py` |
 | The same, all turns 2-5 Dec 2026 | 5337 / 9731 ms, n = 173 | includes older code and the network fault below |
 
@@ -65,6 +67,8 @@ calendar to Google; weather to Open-Meteo. The wake word, end-of-speech detectio
 job scoring run on the PC.
 
 ## Honest limits
+- Spoken numbers: Sarvam dropped '18' in one clip; a re-recording of the same sentence was correct, so
+  numbers are not always reliable.
 - One user, one Windows 11 PC. Not packaged for others.
 - The model is remote: without internet DAS cannot answer. The offline voice understands English only.
 - The wake word is currently "Hey Jarvis"; a custom "Hey DAS" model is not trained.

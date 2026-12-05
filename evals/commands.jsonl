@@ -90,3 +90,13 @@
 {"id": 90, "text": "Ask Claude Code to fix the typo in the DAS readme", "expected": "ask_claude_code", "lang": "en", "set": "block5"}
 {"id": 91, "text": "Is the coding job done?", "expected": "coding_job_status", "lang": "en", "set": "block5"}
 {"id": 92, "text": "Cancel the coding job", "expected": "cancel_coding_job", "lang": "en", "set": "block5"}
+{"id": 93, "text": "അലാറം വെക്കൂ 6 മണിക്ക്.", "expected": "set_alarm", "lang": "ml", "set": "asheard"}
+{"id": 94, "text": "10 മിനിറ്റ് ടൈമർ വെക്കൂ.", "expected": "set_timer", "lang": "ml", "set": "asheard"}
+{"id": 95, "text": "ബ്രൈറ്റ്നസ് 50% ആക്കൂ.", "expected": "windows_setting", "lang": "ml", "set": "asheard"}
+{"id": 96, "text": "ക്രോം തുറക്കൂ.", "expected": "open_app", "lang": "ml", "set": "asheard"}
+{"id": 97, "text": "ഒരു സ്ക്രീൻഷോട്ട് എടുക്കൂ.", "expected": "screenshot", "lang": "ml", "set": "asheard"}
+{"id": 98, "text": "വൈഫൈ ഓഫ് ചെയ്യൂ.", "expected": "windows_setting", "lang": "ml", "set": "asheard"}
+{"id": 99, "text": "യൂട്യൂബിൽ പഴയ മലയാളം പാട്ടുകൾ പ്ലേ ചെയ്യൂ.", "expected": "play_youtube", "lang": "ml", "set": "asheard"}
+{"id": 100, "text": "പാട്ട് ഒന്ന് പോസ് ചെയ്യൂ.", "expected": "media", "lang": "ml", "set": "asheard"}
+{"id": 101, "text": "പുതിയ ഇമെയിൽ വല്ലതും വന്നിട്ടുണ്ടോ?", "expected": "list_emails", "lang": "ml", "set": "asheard"}
+{"id": 102, "text": "ക്ലോഡ് കോഡിനോട് ദാസിലെ റൂട്ടർ എക്സ്പ്ലെയിൻ ചെയ്യാൻ പറയൂ.", "expected": "ask_claude_code", "lang": "ml", "set": "asheard"}

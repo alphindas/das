@@ -1,18 +1,20 @@
-"""Record the clips for the speech test:  python -m evals.wer.record_clips [--redo 3,7]
+"""Record the clips for the speech test:  python -m evals.wer.record_clips [--set heldout] [--only 25]
 
 Shows each sentence of sentences.txt, records from the default microphone between two presses
-of Enter, and saves evals/wer/clips/NN.wav (16 kHz mono). Clips that exist are skipped.
+of Enter, and saves NN.wav (16 kHz mono) in the set's clip folder. Clips that exist are skipped,
+except those named with --only: they are recorded again and the old clip is kept under another name.
 """
 
 import argparse
 import sys
+from datetime import datetime
 
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
 from backend import config
-from evals.wer.run_wer import CLIPS_DIR, load_sentences
+from evals.wer.run_wer import SETS, load_sentences, parse_numbers
 
 
 def record():
@@ -23,28 +25,38 @@ def record():
     return np.concatenate(chunks)[:, 0] if chunks else np.zeros(0, dtype="int16")
 
 
-def main():
+def keep_old(path):
+    """Rename an existing clip so it is not lost."""
+    if path.exists():
+        path.rename(path.with_name(f"{path.stem}-old-{datetime.now():%H%M%S}.wav"))
+
+
+def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--redo", help="record these numbers again, for example 3,7")
-    args = parser.parse_args()
-    redo = {int(n) for n in args.redo.split(",")} if args.redo else set()
-    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    print("If Malayalam looks broken here, keep sentences.txt open in an editor and read from it.")
-    for number, text in load_sentences():
-        path = CLIPS_DIR / f"{number:02d}.wav"
-        if redo and number not in redo:
-            continue
-        if path.exists() and number not in redo:
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--set", choices=list(SETS), default="main")
+    parser.add_argument("--only", help="record only these numbers (again), for example 25")
+    args = parser.parse_args(argv)
+    sentences_file, clips_dir, _ = SETS[args.set]
+    only = set(parse_numbers(args.only))
+    sentences = load_sentences(sentences_file)
+    if only - {n for n, _ in sentences}:
+        parser.error("--only names a sentence that does not exist")
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    print(f"If Malayalam looks broken here, keep {sentences_file.name} open in an editor and read from it.")
+    for number, text in sentences:
+        path = clips_dir / f"{number:02d}.wav"
+        if (only and number not in only) or (not only and path.exists()):
             continue
         print(f"\n{number:02d}:  {text}")
         input("  press Enter, then read it ")
         audio = record()
+        keep_old(path)
         sf.write(path, audio, config.SAMPLE_RATE, subtype="PCM_16")
         loudest = int(np.abs(audio.astype(np.int32)).max()) if len(audio) else 0
         print(f"  saved {path.name}, {len(audio) / config.SAMPLE_RATE:.1f} s"
-              + ("  (VERY QUIET: check the microphone and use --redo)" if loudest < 1000 else ""))
-    print("\nDone. Next: python -m evals.wer.run_wer")
+              + (f"  (VERY QUIET: check the microphone and use --only {number})" if loudest < 1000 else ""))
+    print("\nDone.")
 
 
 if __name__ == "__main__":

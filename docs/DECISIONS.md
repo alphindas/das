@@ -1447,3 +1447,20 @@ CLAUDE.md lists coding help as postponed; it was brought forward on 5 Dec, witho
 
 **Not done yet:** the measured numbers (README and DEMO say TBD), a real trace to Langfuse, the demo
 video.
+
+**Speech test result (5 Dec, `results-2026-12-05-114204.json`)**
+- Raw WER 44.6 %, CER 39.4 %. Normalized WER 5.0 %, CER 1.3 %. Both are always reported.
+- Of 66 raw word errors: 50 the same word in Malayalam script, 9 from endings written apart in the
+  sentence and joined by Sarvam, 0 digits against words, 7 other.
+- The normalized form uses only the pairs listed in `SAME_AS` (`run_wer.py`). Spelling variants and
+  other verb forms stay errors. Alternative: sound-alike matching or transliteration (would guess).
+- The list was written after seeing the answers, so it fits this run; a new recording is the real test.
+- Not tried: Sarvam `mode=codemix`, which might keep English words in English letters.
+- Clip 25: "18" was said, as the Malayalam word, and Sarvam dropped it. It was not a broken clip. A
+  re-recording was transcribed correctly (`results-2026-12-05-115543-merged.json`). The official
+  score stays the original run (raw 44.6 %, normalized 5.0 %); both files are kept. Alternative:
+  headline the merged run (that would replace a real miss with a second try).
+- `SAME_AS` is frozen (a test pins it). A held-out set of 10 new sentences (new Malayalam words, only English words already
+  in the mapping) gives the fair number; it says nothing about English words outside the mapping.
+- Evals 93-102 (set "asheard") are Sarvam's real output from that run, to see whether tool choice
+  survives Malayalam-script English. The full run is now 102 commands.

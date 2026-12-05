@@ -1,0 +1,18 @@
+# HELD-OUT test: 10 new sentences. The English words are only ones already in the frozen mapping of
+# run_wer.py; the Malayalam words are not in sentences.txt. The mapping was frozen before recording. Never add mapping entries because of this set.
+#
+# Record:  .venv\Scripts\python -m evals.wer.record_clips --set heldout
+# Score:   .venv\Scripts\python -m evals.wer.run_wer --set heldout
+# Clips go to evals/wer/clips/heldout/ (01.wav ... 10.wav, 16000 Hz mono 16-bit, gitignored).
+#
+# number | sentence
+01 | alarm ഓഫാക്കിയേക്കൂ
+02 | volume തീരെ താഴ്ത്തണം
+03 | Chrome വേഗം അടച്ചേക്ക്
+04 | battery തീരാറായോ
+05 | നാട്ടിലെ weather പറഞ്ഞുതരാമോ
+06 | WiFi വീണ്ടും ഓണാക്കണം
+07 | screenshot സൂക്ഷിച്ചുവെച്ചേക്ക്
+08 | email തുറന്നുനോക്കി ചുരുക്കം പറയാമോ
+09 | timer നിർത്തിക്കോളൂ
+10 | Friday meeting മാറ്റിവയ്ക്കണം

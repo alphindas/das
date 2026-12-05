@@ -19,8 +19,8 @@
 | 52-60 s | End card with the numbers below | |
 
 ## End card
-- Right tool: **TBD** % of 92 commands
-- Malayalam WER: **TBD** %
+- Right tool: **TBD** % of 102 commands
+- Malayalam + English WER: 44.6 % raw; held-out normalized **TBD** %, one speaker
 - First sound: **TBD** s (p50)
 - **TBD** automated tests
 - "Nothing is sent or changed outside the PC without a yes"

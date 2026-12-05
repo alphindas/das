@@ -1,8 +1,11 @@
 """Block 6: the trace allow-list, latency percentiles and word error rate. Nothing is sent."""
 
+import hashlib
 import json
 
+import numpy as np
 import pytest
+import soundfile as sf
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -10,7 +13,7 @@ from backend import config
 from backend.observability import trace
 from backend.observability.latency import TurnTimer
 from evals import latency_report
-from evals.wer import run_wer
+from evals.wer import record_clips, run_wer
 
 PRIVATE = ["TRANSCRIPT send Priya the report", "REPLY I sent it", "ARGS priya@example.com",
            "C:/Users/someone/secret.pdf", "send_email"]
@@ -139,6 +142,111 @@ def test_word_and_character_errors():
     result = run_wer.score([("alarm വെക്കൂ 6 മണിക്ക്", "അലാറം വെക്കൂ 6 മണിക്ക്"), ("Chrome തുറക്കൂ", "chrome തുറക്കൂ.")])
     assert result["words"] == 6 and result["wer"] == pytest.approx(1 / 6) and result["exact_sentences"] == 1
     assert 0 < result["cer"] < 1
+
+
+def test_the_other_script_and_joined_endings_are_one_form():
+    pairs = [("alarm വെക്കൂ 6 മണിക്ക്", "അലാറം വെക്കൂ 6 മണിക്ക്."), ("YouTube ൽ play ചെയ്യൂ", "യൂട്യൂബിൽ പ്ലേ ചെയ്യൂ."),
+             ("to-do list ൽ", "ടു ഡു ലിസ്റ്റ് ൽ"), ("brightness 50 percent", "ബ്രൈറ്റ്നസ് 50%")]
+    assert run_wer.score(pairs)["word_errors"] > 0
+    norm = run_wer.score(pairs, normalized=True)
+    assert norm["word_errors"] == 0 and norm["cer"] == 0 and norm["exact_sentences"] == 4
+
+
+@pytest.mark.parametrize("reference, heard", [
+    ("250 ന്റെ 18 percent", "250-ന്റെ പെർസെന്റ്"),       # a missing number
+    ("list ൽ ചേർക്കൂ", "ലിസ്റ്റ് ചേർക്കൂ"),              # a missing ending
+    ("ചേർക്കൂ", "ചേർക്കുക"),                          # another verb form
+    ("കുറച്ചു", "കുറച്ച്"),                              # a spelling variant: not listed, so an error
+    ("alarm", "ടൈമർ"),                                 # a wrong word in the other script
+    ("6 മണി", "ആറ് മണി"),                              # numbers as words are not mapped
+])
+def test_real_differences_stay_errors(reference, heard):
+    assert run_wer.score([(reference, heard)], normalized=True)["word_errors"] >= 1
+
+
+def test_the_mapping_is_small_and_one_way():
+    assert len(run_wer.SAME_AS) < 60
+    for written, one_form in run_wer.SAME_AS.items():
+        assert run_wer.to_one_form(run_wer.normalise(one_form)) == run_wer.normalise(one_form)
+        assert run_wer.to_one_form(run_wer.normalise(written)) == run_wer.normalise(one_form)
+
+
+def test_rescoring_calls_nothing_and_keeps_the_file(tmp_path, capsys, monkeypatch):
+    from backend.audio import stt
+    monkeypatch.setattr(stt, "_sarvam", lambda audio: pytest.fail("Sarvam was called"))
+    saved = tmp_path / "results-x.json"
+    saved.write_text(json.dumps({"clips": [{"reference": "alarm", "heard": "അലാറം"}]}), encoding="utf-8")
+    before = saved.read_bytes()
+    run_wer.rescore(saved)
+    assert saved.read_bytes() == before and "100.0%" in capsys.readouterr().out
+    assert json.loads((tmp_path / "results-x-rescored.json").read_text())["normalized"]["wer"] == 0
+
+
+def test_the_mapping_is_frozen():
+    """Fails if SAME_AS changes. It was written after run 2026-12-05-114204: do not tune it."""
+    text = json.dumps(sorted(run_wer.SAME_AS.items()), ensure_ascii=False)
+    assert hashlib.sha256(text.encode()).hexdigest()[:16] == "e4ddc6eef0a9135a"
+
+
+def test_heldout_english_is_in_the_mapping_and_its_malayalam_is_new():
+    def words(path, english):
+        return {w for _, text in run_wer.load_sentences(path) for w in run_wer.normalise(text)
+                if w.isascii() == english and not w.isdigit()}
+    heldout = run_wer.SETS["heldout"][0]
+    assert [n for n, _ in run_wer.load_sentences(heldout)] == list(range(1, 11))
+    assert words(heldout, True) <= {w for key in run_wer.SAME_AS for w in key.split()}
+    assert not words(heldout, False) & words(run_wer.SENTENCES, False)
+
+
+@pytest.fixture
+def fake_wer(tmp_path, monkeypatch):
+    """A made-up set of two sentences; Sarvam and the usage count are faked."""
+    from backend.audio import stt
+    sentences = tmp_path / "s.txt"
+    sentences.write_text("01 | one two\n02 | three four\n", encoding="utf-8")
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    for n in (1, 2):
+        sf.write(clips / f"{n:02d}.wav", np.zeros(1600, dtype="int16"), 16000)
+    sent = []
+    monkeypatch.setattr(stt, "_sarvam", lambda audio: sent.append(1) or ("three four", "en-IN"))
+    monkeypatch.setattr(run_wer, "HERE", tmp_path)
+    monkeypatch.setattr(run_wer.net, "install", lambda flag: None)
+    monkeypatch.setitem(run_wer.SETS, "main", (sentences, clips, "results"))
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"missing": [], "clips": [
+        {"number": 1, "reference": "one two", "heard": "one two"},
+        {"number": 2, "reference": "three four", "heard": "three"}]}), encoding="utf-8")
+    return tmp_path, base, clips, sent
+
+
+def test_only_sends_one_clip_and_merges_into_a_new_file(fake_wer):
+    folder, base, clips, sent = fake_wer
+    before = base.read_bytes()
+    run_wer.main(["--only", "2", "--into", str(base)])
+    assert len(sent) == 1 and base.read_bytes() == before
+    out = json.loads(next(folder.glob("results-*-merged.json")).read_text(encoding="utf-8"))
+    assert [c["heard"] for c in out["clips"]] == ["one two", "three four"]
+    assert out["measured_again"] == [2] and out["merged_from"] == "base.json" and out["word_errors"] == 0
+
+
+@pytest.mark.parametrize("argv", [["--only", "2"], ["--into", "BASE"], ["--only", "9", "--into", "BASE"],
+                                  ["--onl", "2"]])
+def test_a_wrong_command_sends_nothing(fake_wer, argv):
+    folder, base, clips, sent = fake_wer
+    with pytest.raises(SystemExit):
+        run_wer.main([str(base) if a == "BASE" else a for a in argv])
+    assert sent == []
+
+
+def test_recording_one_clip_again_keeps_the_old_one(fake_wer, monkeypatch):
+    _, _, clips, _ = fake_wer
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    monkeypatch.setattr(record_clips, "record", lambda: np.full(3200, 5000, dtype="int16"))
+    monkeypatch.setattr(record_clips.sys.stdout, "reconfigure", lambda **k: None, raising=False)
+    record_clips.main(["--only", "2"])
+    assert len(sf.read(clips / "02.wav")[0]) == 3200 and len(sf.read(clips / "01.wav")[0]) == 1600
+    assert len(sf.read(next(clips.glob("02-old-*.wav")))[0]) == 1600
 
 
 def test_thirty_numbered_sentences_mostly_malayalam():
