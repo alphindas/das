@@ -1471,3 +1471,24 @@ video.
 - CER is now the headline, with WER beside it. This was decided after seeing the held-out WER; the
   reason (free joining and splitting) holds for both sets. Alternative: keep WER first.
 - The frozen mapping was not changed.
+
+## Startup hang: git inherited the app's stdin pipe (5 Dec 2026)
+
+**Bug.** Started by the app, DAS printed "UI server" and never "Ready", so no wake word. A thread
+sat reading stdin (the parent watch) and `git`, started by `check_projects()` just before "Ready",
+inherited that pipe and stalled. The 20 s timeout killed only the `Git\cmd\git.exe` wrapper; the
+real git kept the output pipe open, so `subprocess.run` waited for ever. It began when the first
+project was listed in `secrets/code_projects.json`. Reproduced with the same pipe and `PATH`.
+
+**Decided**
+- The parent watch moves the pipe to a private, non-inherited handle and makes stdin NUL, so nothing
+  DAS or a library starts can get it. Alternative: `stdin=DEVNULL` on each call (one forgotten call
+  brings the hang back, and it cannot cover libraries).
+- `backend/proc.py` for git, PowerShell and the microphone check: output to temporary files, and the
+  whole process tree is killed on timeout. Alternative: `subprocess.run` with a timeout (does not
+  end when a grandchild holds the pipe).
+- The project check runs on a background thread: startup does not wait for it.
+- A wake model download (only when files are missing) is waited for at most 30 s.
+
+**Tests.** `tests/test_startup.py`: a child does not inherit the pipe; a timeout ends although a
+grandchild keeps the output open. Full run: 1439 passed, 29 skipped.

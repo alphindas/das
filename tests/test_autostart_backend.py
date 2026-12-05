@@ -287,18 +287,18 @@ def test_default_input_name_reads_the_helper_output(monkeypatch):
         seen.update(kwargs, command=command)
         return subprocess.CompletedProcess(command, 0, stdout="Microphone Array (Intel)\n".encode(), stderr=b"")
 
-    monkeypatch.setattr(devices.subprocess, "run", fake_run)
+    monkeypatch.setattr(devices.proc, "run", fake_run)
     assert devices.default_input_name() == "Microphone Array (Intel)"
-    assert seen["creationflags"] == devices.CREATE_NO_WINDOW         # no console window flashes
+    assert seen["timeout"] == 10                                      # never waits for ever
     assert "-I" in seen["command"]
 
 
 def test_default_input_name_never_raises(monkeypatch):
     def boom(command, **kwargs):
         raise subprocess.TimeoutExpired(command, 10)
-    monkeypatch.setattr(devices.subprocess, "run", boom)
+    monkeypatch.setattr(devices.proc, "run", boom)
     assert devices.default_input_name() is None
-    monkeypatch.setattr(devices.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(c, 1, b"", b"x"))
+    monkeypatch.setattr(devices.proc, "run", lambda c, **k: subprocess.CompletedProcess(c, 1, b"", b"x"))
     assert devices.default_input_name() is None
 
 

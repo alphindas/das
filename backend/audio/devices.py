@@ -16,7 +16,8 @@ import sys
 
 import sounddevice as sd
 
-CREATE_NO_WINDOW = 0x08000000       # Windows: do not flash a console window for the helper
+from backend import proc
+
 PROBE_CODE = "import sounddevice as sd; print(sd.query_devices(kind='input')['name'])"
 
 
@@ -30,12 +31,8 @@ def default_input_name(timeout=10):
     """The name of the default microphone right now, or None if it could not be found
     (no microphone, or the helper took too long). Never raises."""
     try:
-        result = subprocess.run(
-            [sys.executable, "-I", "-c", PROBE_CODE],
-            capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
-            stdin=subprocess.DEVNULL,       # never inherit the pipe Electron uses to watch us
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
+        result = proc.run([sys.executable, "-I", "-c", PROBE_CODE], timeout=timeout,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:

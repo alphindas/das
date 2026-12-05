@@ -39,13 +39,21 @@ def preflight(env_file, get_key):
 
 
 def watch_parent_pipe():
-    """Electron keeps our stdin open and never writes to it. End of input = Electron is gone."""
+    """Electron keeps our stdin open and never writes to it. End of input = Electron is gone.
+
+    The pipe is first moved off stdin, and stdin becomes NUL. A program we start would otherwise
+    inherit the pipe we are blocked reading, and can hang on it (git did: DAS never got ready)."""
+    pipe = os.dup(sys.stdin.fileno())               # a private copy that children do not inherit
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, sys.stdin.fileno())
+    os.close(nul)
+
     def wait():
         # A raw os.read, NOT sys.stdin.buffer.read(): a thread blocked inside the buffered reader
         # holds its lock, and Python then dies with a fatal error when the program exits while
         # that thread still waits (it turned "port in use, exit 3" into a crash).
         try:
-            while os.read(sys.stdin.fileno(), 4096):
+            while os.read(pipe, 4096):
                 pass
         except Exception:
             pass

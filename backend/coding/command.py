@@ -21,7 +21,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from backend import config
+from backend import config, proc
 from backend.tools.base import ToolError
 
 ACCESS = ("read", "edit", "run")
@@ -67,8 +67,7 @@ SPOKEN_CHARS = 280
 def git(path, *args):
     """Output of one git command in a folder, or None if it fails."""
     try:
-        done = subprocess.run(["git", "-C", str(path), *args], capture_output=True, timeout=20,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = proc.run(["git", "-C", str(path), *args], timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.decode("utf-8", "surrogateescape") if done.returncode == 0 else None

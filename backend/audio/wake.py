@@ -1,5 +1,6 @@
 """Wake word detection with openWakeWord (runs on the CPU)."""
 
+import threading
 import time
 
 from openwakeword.model import Model
@@ -7,10 +8,28 @@ from openwakeword.utils import download_models
 
 from backend import config
 
+DOWNLOAD_SECONDS = 30
+
+
+def download_with_timeout(names, timeout=DOWNLOAD_SECONDS):
+    """openWakeWord downloads missing model files (it touches no network when all are there), and
+    sets no timeout of its own. Give up waiting after a while; loading then says what is wrong."""
+    def work():
+        try:
+            download_models(names)
+        except Exception as e:
+            print(f"[DAS] Could not download the wake word model ({type(e).__name__}).")
+
+    thread = threading.Thread(target=work, name="wake-download", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        print("[DAS] The wake word model download is taking too long; not waiting for it.")
+
 
 def load_wake_model():
     if not config.WAKE_MODEL.endswith(".onnx"):
-        download_models([config.WAKE_MODEL])   # built-in model, e.g. "hey_jarvis"
+        download_with_timeout([config.WAKE_MODEL])   # built-in model, e.g. "hey_jarvis"
     return Model(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
 
 

@@ -227,7 +227,9 @@ class Assistant:
         self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
         self.mic.watch_devices()
         self.scheduler.start()
-        coding_command.check_projects()       # logs the listed folders that cannot be used
+        # Only logs the listed folders that cannot be used. It runs git, so not on this thread.
+        threading.Thread(target=coding_command.check_projects, name="check-projects",
+                         daemon=True).start()
         embed.load_in_background(then=store.backfill)
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 

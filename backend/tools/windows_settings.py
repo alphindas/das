@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 
 import psutil
 
+from backend import proc
 from backend import alert_text
 from backend.storage import everyday_db
 from backend.tools import when
@@ -122,9 +123,10 @@ def is_wifi_on_request(text):
 
 # ---------- brightness ----------
 def _powershell(script):
-    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, timeout=20,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
+    done = proc.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=20)
+    done.stdout = done.stdout.decode(errors="replace")
+    done.stderr = done.stderr.decode(errors="replace")
+    return done
 
 
 _NO_BRIGHTNESS = ("This screen's brightness cannot be changed from software (an external monitor, "
