@@ -29,6 +29,7 @@ import time
 from datetime import datetime
 
 from backend import config
+from backend.observability import trace
 
 STAGES = ["wake", "vad", "stt", "llm_first_token", "tools", "tts_first_audio", "total"]
 
@@ -119,6 +120,7 @@ class TurnTimer:
         """Print the line and append one JSON row. Never raises: a full disk
         must not break a voice turn."""
         print(self.line())
+        trace.send_turn(self.record())     # timings and token counts only; off without keys
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.log_path, "a", encoding="utf-8") as f:

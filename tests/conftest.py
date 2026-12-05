@@ -28,6 +28,8 @@ def no_real_state_files(monkeypatch, tmp_path):
                        ("CODE_PROJECTS_FILE", "code_projects.json"), ("CODE_OUTPUT_DIR", "code")):
         monkeypatch.setattr(config, name, tmp_path / file)
     monkeypatch.setattr(failover, "_health", failover.SarvamHealth(SarvamUsage()))
+    from backend.observability import trace
+    monkeypatch.setattr(trace, "_tracer", False)            # tests never send a real trace
 
 
 class FakeSpeakers:

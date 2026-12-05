@@ -616,3 +616,10 @@ level, flags checked -> yes/no (edit, run) -> job.py: claude -p in the backgroun
 - `job.py` holds the one running job: timeout, cancel, git status before and after, and a Windows
   job object so no process is left behind.
 - Nothing is committed: check the changes with `git diff`.
+
+## Proof: traces and measurements
+
+- `backend/observability/trace.py`: called by `TurnTimer.finish()`; one trace per turn to Langfuse
+  when keys are set; allow-list of fields.
+- `evals/latency_report.py` (from `logs/latency.jsonl`), `evals/wer/` (speech error rate),
+  `evals/run_evals.py` (tool choice).

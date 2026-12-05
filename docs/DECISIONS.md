@@ -1429,3 +1429,21 @@ CLAUDE.md lists coding help as postponed; it was brought forward on 5 Dec, witho
 - Command rules match text. An oddly quoted option might slip past them (not tried).
 - `edit` level was not run live by itself (it is `run` without Bash). Not tried: sonnet, the real
   `D:\das` folder, voice.
+
+## Block 6: proof (5 Dec 2026)
+
+**Decided**
+- Tracing: `opentelemetry-sdk` and the OTLP HTTP exporter (1.45.3) to Langfuse's OpenTelemetry
+  endpoint. Alternatives: the Langfuse SDK; a hand-written sender.
+- The only data sent is chosen in `backend/observability/trace.py`: stage times, model name, token
+  counts. No route, tool names, transcripts, replies, arguments, paths or errors. Our own tracer, no
+  automatic instrumentation, resource = service name only. Off without keys. Stage spans are laid end
+  to end: lengths are real, positions are not.
+- Speech test: 30 written DAS commands, mostly Malayalam (`evals/wer/sentences.txt`), read by me.
+  Alternative: free recordings typed up afterwards. WER and CER from an own edit distance (no new
+  package); script or digit differences count as errors.
+- Latency is reported twice, with dates: all turns since 2 Dec, and since the IPv4 fix (5 Dec 09:36).
+- Tool choice: one full run of all 92 commands, replacing the 22-command rerun list.
+
+**Not done yet:** the measured numbers (README and DEMO say TBD), a real trace to Langfuse, the demo
+video.

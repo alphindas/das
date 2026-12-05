@@ -1,0 +1,42 @@
+# 30 DAS commands for the Malayalam speech-to-text test (mostly Malayalam, English words as you say them).
+#
+# HOW TO RECORD
+#   Easiest:  .venv\Scripts\python -m evals.wer.record_clips
+#             It shows each sentence, you press Enter, read it, press Enter again.
+#   By hand:  WAV, 16000 Hz, mono, 16-bit. One sentence per file in evals/wer/clips/,
+#             named by its number: 01.wav, 02.wav ... 30.wav
+# Read each sentence exactly as written, in your normal voice, from where you usually talk to DAS.
+# If you would never say a sentence that way, change the TEXT here to what you will say, before recording.
+# Clips are your voice: they are gitignored (*.wav) and never committed.
+#
+# number | sentence
+01 | alarm വെക്കൂ 6 മണിക്ക്
+02 | 10 minute timer വെക്കൂ
+03 | നാളെ രാവിലെ അമ്മയെ വിളിക്കാൻ ഓർമ്മിപ്പിക്കണം
+04 | ഇപ്പോൾ സമയം എത്രയായി
+05 | ഇന്ന് എറണാകുളത്തെ weather എങ്ങനെയുണ്ട്
+06 | volume കുറച്ചു കൂട്ടൂ
+07 | brightness 50 percent ആക്കൂ
+08 | Chrome തുറക്കൂ
+09 | Notepad ഒന്ന് close ചെയ്യൂ
+10 | ഒരു screenshot എടുക്കൂ
+11 | WiFi off ചെയ്യൂ
+12 | battery എത്ര ബാക്കിയുണ്ട്
+13 | YouTube ൽ പഴയ മലയാളം പാട്ടുകൾ play ചെയ്യൂ
+14 | പാട്ട് ഒന്ന് pause ചെയ്യൂ
+15 | ഇന്നത്തെ പ്രധാന വാർത്തകൾ search ചെയ്യൂ
+16 | പാൽ വാങ്ങണം എന്ന് to-do list ൽ ചേർക്കൂ
+17 | എന്റെ notes വായിച്ചു കേൾപ്പിക്കൂ
+18 | എന്റെ bike ന്റെ service March ൽ ആണെന്ന് ഓർത്തു വെക്കൂ
+19 | എന്റെ bike service എപ്പോഴാണ്
+20 | പുതിയ email വല്ലതും വന്നിട്ടുണ്ടോ
+21 | Priya ക്ക് ഞാൻ വൈകും എന്ന് email അയക്കൂ
+22 | നാളത്തെ calendar ൽ എന്തൊക്കെയുണ്ട്
+23 | Friday വൈകുന്നേരം 5 മണിക്ക് ഒരു meeting add ചെയ്യൂ
+24 | Rahul ന് WhatsApp ൽ ഒരു message തയ്യാറാക്കൂ
+25 | 250 ന്റെ 18 percent എത്രയാണ്
+26 | 100 dollar എത്ര രൂപയാണ്
+27 | Downloads folder ൽ resume file കണ്ടുപിടിക്കൂ
+28 | എനിക്ക് പറ്റിയ Python jobs ഉണ്ടോ എന്ന് നോക്കൂ
+29 | ക്ലോഡ് കോഡിനോട് DAS ലെ router explain ചെയ്യാൻ പറയൂ
+30 | good morning, ഇന്നത്തെ briefing പറയൂ
