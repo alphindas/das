@@ -22,6 +22,10 @@ def no_real_state_files(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FX_CACHE_FILE", tmp_path / "fx_rates.json")
     monkeypatch.setattr(config, "MEMORY_DB", tmp_path / "memory.db")
     monkeypatch.setattr(config, "BRIEFING_STATE_FILE", tmp_path / "briefing_state.json")
+    for name, file in (("JOB_WATCHLIST_FILE", "job_watchlist.json"), ("RESUME_PDF", "resume.pdf"),
+                       ("RESUME_FILE", "resume.json"), ("JOBS_DB", "jobs.db"),
+                       ("REMOTIVE_CACHE", "remotive.json"), ("JOBS_DIR", "jobs")):
+        monkeypatch.setattr(config, name, tmp_path / file)
     monkeypatch.setattr(failover, "_health", failover.SarvamHealth(SarvamUsage()))
 
 

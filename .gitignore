@@ -11,3 +11,4 @@ backend/models/
 logs/
 secrets/
 data/
+/jobs/

@@ -1341,3 +1341,38 @@ is saved.
 **Not yet proven:** nothing here has been tried on the live model or by voice.
 
 **Eval rerun:** `python -m evals.run_evals --runs 1 --ids 21,23,24,39,43,54,55,57,58,59,63,77,78,79,80,81,82,84`
+
+## Block 4: job agent (5 Dec 2026)
+
+CLAUDE.md lists the job agent as postponed; it was brought forward on 5 Dec.
+
+**Decided**
+- Sources: Greenhouse / Lever / Ashby boards from `secrets/job_watchlist.json` (20 companies whose
+  address answered), Remotive (cached 6 h, linked and named), Arbeitnow, Tavily (3 searches per
+  run, career pages only). Not used: Adzuna; LinkedIn, Indeed, Naukri scraping.
+- Scoring is local: 50 keywords, 30 meaning (e5), 20 fit. No Groq. Alternative: ask the LLM to
+  score (costs quota, sends every posting out).
+- A remote job is dropped when its allowed region leaves out India; kept when worldwide, Asia,
+  India or not stated.
+- `secrets/resume.json` (imported from the PDF, checked by hand) is the only source of facts.
+- "job N" is item N of the last list shown, saved as job ids. Preparing always asks first, naming
+  title and company.
+- Groq is used once per picked job, without name, phone, email or links, posting wrapped as data,
+  no tools. The rules (skills, numbers, React, languages, CGPA, "oil and gas") are checked in code
+  on bullets, summary, email and LinkedIn message.
+- The skill order is worked out in code, not by the model (it cannot add a skill that way).
+- PDF: one page, 10 pt floor, dropped bullets listed in `report.txt`. Keyword match is reported as
+  measured; 90% is a target, never reached by inventing.
+- Recruiter email: file and clipboard; you send it. Search only when asked.
+- Job tools are big-model only. Cost: about +300 prompt tokens on big calls, about +10 on small
+  (estimates). Preparing a job: about 4-5k tokens.
+- Packages: `pypdf` 7.2.0, `fpdf2` 2.9.0.
+
+**Known limits**
+- Only skills in the fixed list (`backend/jobs/score.py`) can be spotted, so an unlisted tool name
+  in generated text is not caught. "One business result per bullet" is asked, not checked. Read
+  the files before using them.
+- Region and years are read from short text and can be wrong. Arbeitnow's visa mark means "in
+  their sponsorship list". Arbeitnow's town is not treated as a limit on remote work.
+- A dry run on 5 Dec: about 4,700 postings fetched, 14 matched, scored in 8 s.
+- Not tried: the live model, voice, a real tailored resume.

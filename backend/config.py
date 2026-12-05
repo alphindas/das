@@ -120,6 +120,14 @@ MEMORY_PER_TURN = 3              # at most this many are put next to a question
 # Malayalam pairs with multilingual-e5-small (see docs/DECISIONS.md).
 MEMORY_MIN_SIMILARITY = 0.82
 
+# ---------- job agent (backend/jobs/) ----------
+JOB_WATCHLIST_FILE = SECRETS_DIR / "job_watchlist.json"   # companies whose job boards are read
+RESUME_PDF = SECRETS_DIR / "resume.pdf"
+RESUME_FILE = SECRETS_DIR / "resume.json"                 # made from the PDF, then checked by you
+JOBS_DB = DATA_DIR / "jobs.db"                            # the tracker
+REMOTIVE_CACHE = DATA_DIR / "remotive_cache.json"
+JOBS_DIR = PROJECT_DIR / "jobs"                           # tailored files and tracker.csv; gitignored
+
 # ---------- morning briefing ----------
 BRIEFING_STATE_FILE = DATA_DIR / "briefing_state.json"    # the day it was last given
 BRIEFING_AUTO = os.getenv("DAS_MORNING_BRIEFING", "1") != "0"   # "0": only when you say it

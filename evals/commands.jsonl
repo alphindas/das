@@ -82,3 +82,7 @@
 {"id": 82, "text": "What does my day look like?", "expected": "briefing", "lang": "en", "set": "block3"}
 {"id": 83, "text": "ഇന്നത്തെ എന്റെ ദിവസം എങ്ങനെയാണ്?", "expected": "briefing", "lang": "ml", "set": "block3"}
 {"id": 84, "text": "Note that I need to buy milk", "expected": "add_note", "lang": "en", "set": "block3"}
+{"id": 85, "text": "Find me AI engineer jobs", "expected": "find_jobs", "lang": "en", "set": "block4"}
+{"id": 86, "text": "എനിക്ക് പറ്റിയ പുതിയ ജോലികൾ കണ്ടുപിടിക്കൂ", "expected": "find_jobs", "lang": "ml", "set": "block4"}
+{"id": 87, "text": "Prepare the application for job 2", "expected": "prepare_application", "lang": "en", "set": "block4"}
+{"id": 88, "text": "Mark job 1 as applied", "expected": "update_job", "lang": "en", "set": "block4"}

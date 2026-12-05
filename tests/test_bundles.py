@@ -15,7 +15,7 @@ from backend.tools.executor import Executor
 EVERYDAY = ["set_timer", "set_reminder", "set_alarm", "list_reminders", "cancel_reminder", "stopwatch",
             "add_note", "list_notes", "complete_todo", "delete_note", "weather", "close_app", "system_info"]
 
-PINNED = {"small": "feff74433a1e4fa8", "big": "097845da84b2c854"}
+PINNED = {"small": "b337931aa9bf2612", "big": "4d9b2b4384edc5a5"}
 
 
 def as_bytes(route):
@@ -43,4 +43,4 @@ def test_sizes_stay_near_the_estimate():
     # About 5 characters per token for these schemas (measured on the old bundles:
     # 3,198 chars = 633 tokens, 5,764 chars = 1,131). Real counts come from the live check.
     assert len(as_bytes("small").decode()) < 11600     # Block 3: remember, recall, forget, briefing
-    assert len(as_bytes("big").decode()) < 14300
+    assert len(as_bytes("big").decode()) < 15500     # Block 4: four job tools

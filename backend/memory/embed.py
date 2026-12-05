@@ -76,3 +76,14 @@ def vector(text, kind="query", wait=True):
         print(f"[DAS] Memory search failed ({type(e).__name__}).")
         return None
     return np.asarray(found, dtype=np.float32)
+
+
+def vectors(texts, kind="query"):
+    """Many sentences at once (job scoring). A 2-D array, or None if the model cannot be used."""
+    if not texts or not load():
+        return None
+    try:
+        return np.asarray(list(_model.embed([f"{kind}: {text}" for text in texts])), dtype=np.float32)
+    except Exception as e:
+        print(f"[DAS] Scoring with the model failed ({type(e).__name__}).")
+        return None

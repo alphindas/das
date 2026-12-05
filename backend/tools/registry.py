@@ -5,16 +5,17 @@ TOOL BUNDLES
 The LLM gets one of two fixed lists, to save tokens and still hit Groq's prompt cache:
   "basic" (small model): everything except mail, calendar and WhatsApp, plus ask_bigger_model
   "full"  (big model):   every tool
+(job tools are big-only too)
 The order and the descriptions never change between turns, so each list is byte-identical.
 """
 
 from backend import config
 from backend.briefing import daily
-from backend.tools import (calc, find_file, mail_calendar, media, memory_tools, notes, pc, reminders, screen,
-                           system, weather, web, whatsapp, windows_settings)
+from backend.tools import (calc, find_file, jobs, mail_calendar, media, memory_tools, notes, pc, reminders,
+                           screen, system, weather, web, whatsapp, windows_settings)
 from backend.tools.base import Tool
 
-BIG_ONLY_GROUPS = ("mail", "calendar", "whatsapp")
+BIG_ONLY_GROUPS = ("mail", "calendar", "whatsapp", "jobs")
 
 # Not a real tool: it is never run. Calling it means "give this request to the big model".
 ASK_BIGGER = "ask_bigger_model"
@@ -23,7 +24,7 @@ ASK_BIGGER_SCHEMA = {
     "function": {
         "name": ASK_BIGGER,
         "description": "Hand this request to the bigger model. Use it for anything about email, "
-                       "calendar or WhatsApp, or a request that needs several steps.",
+                       "calendar, WhatsApp or jobs, or a request that needs several steps.",
         "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}},
     },
 }
@@ -43,7 +44,7 @@ def all_tools():
     tools = (pc.TOOLS + web.TOOLS + mail_calendar.TOOLS + whatsapp.TOOLS
              + reminders.TOOLS + notes.TOOLS + weather.TOOLS + system.TOOLS + calc.TOOLS
              + windows_settings.TOOLS + find_file.TOOLS + screen.TOOLS + media.TOOLS
-             + memory_tools.TOOLS + daily.TOOLS)
+             + memory_tools.TOOLS + daily.TOOLS + jobs.TOOLS)
     if config.DEV:
         tools = tools + [TEST_TOOL]
     return tools

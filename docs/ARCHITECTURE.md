@@ -593,3 +593,13 @@ Tools: `remember` (only if your words ask), `recall`, `forget` (asks).
 |---|---|---|
 | `{"type":"memory","count":3}` | backend -> UI | How many memories (Settings) |
 | `{"type":"memory_forget_all","confirmed":true}` | UI -> backend | "Forget everything", confirmed on screen |
+
+## Job agent (`backend/jobs/`, voice tools in `backend/tools/jobs.py`)
+
+```
+sources.py -> filters.py -> score.py (local e5) -> tracker.py (data/jobs.db, jobs/tracker.csv)
+"prepare job N" -> yes/no -> tailor.py (one Groq call) -> rules.py -> pdf.py -> jobs/<company>/
+```
+
+`resume.py` / `import_resume.py` handle `secrets/resume.json`. Nothing is sent or applied.
+Without voice: `python -m backend.jobs.find`.
