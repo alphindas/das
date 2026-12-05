@@ -1376,3 +1376,56 @@ CLAUDE.md lists the job agent as postponed; it was brought forward on 5 Dec.
   their sponsorship list". Arbeitnow's town is not treated as a limit on remote work.
 - A dry run on 5 Dec: about 4,700 postings fetched, 14 matched, scored in 8 s.
 - Not tried: the live model, voice, a real tailored resume.
+
+
+**Resume defaults (5 Dec, to be reviewed at the final voice test)**
+- Tailored resumes list "Programming Languages: Python, C". SQL is not added to that line (it stays
+  where `resume.json` has it).
+- "oil and gas" becomes "enterprise", except when the job is at an energy company: the same
+  `score.is_energy` check as the scoring bonus, which today means a company marked `"energy": true`
+  in the watch list. An energy company found through another source is not recognised.
+
+## Block 5: "Ask Claude Code to…" (5 Dec 2026)
+
+CLAUDE.md lists coding help as postponed; it was brought forward on 5 Dec, without WSL.
+
+**Decided**
+- One tool runs `claude -p` (JSON output, no shell, task on stdin) in a folder from
+  `secrets/code_projects.json` that is the top of a git repo. Today only `D:\das`
+  (`D:\rag-portfolio` is a WSL symlink, so it was left out). Alternative: a Windows clone of it.
+- Three levels. `read` (Read, Glob, Grep) starts at once. `edit` and `run` need one yes, which also
+  says how many files are already uncommitted. `run` adds Bash with only git status/diff/log, ls,
+  pytest and npm test. Alternative: a yes for each action (a headless run cannot ask).
+- Never commits or pushes. Commit, push, delete, network, install and PowerShell are denied;
+  secrets and every gitignored path are denied for reading and editing.
+- The command is checked before every run: a missing or changed safety flag means nothing starts.
+- The job gets none of DAS's keys and no `ANTHROPIC_*` or `CLAUDE*` variable (except
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_GIT_BASH_PATH`), so it uses your Claude Code login.
+- Background job, one at a time; the result is told only when DAS is idle (alarms first).
+  "Cancel the coding job" needs no yes. Exit, or a force-closed DAS, kills the whole process tree
+  (Windows job object).
+- 10 minute timeout, 25 turns, model `sonnet` (`DAS_CODE_MODEL`).
+- Summary: Claude's own `SPOKEN:` line, spoken by DAS. Claude's answer never goes to Groq, the
+  history or the log. Whole answer: screen and `data/code/`.
+- Claude Code tools are big-model only: about +220 tokens on big calls, about +10 on small
+  (estimates).
+
+**Live check** (claude 2.1.336, haiku, throwaway repo with made-up files, five runs, then deleted)
+- All safety flags accepted and seen working: only the named tools existed, project settings, hook
+  and MCP file ignored, no slash commands or skills, no API key used, no session saved,
+  `--max-turns` enforced (it is not in `--help`).
+- Refused: writing in read mode, reading fake `.env`/`secrets/` (Read and Grep), files outside the
+  folder, git commit (three forms), rm, del, curl, python -c, redirects, `git diff` on secrets.
+  An allowed edit worked.
+- **Found and fixed:** `git log --output=file` wrote a file, skipping the edit rules. `git diff` and
+  `git log` with `--ou…` are now denied, and that was checked.
+- In runs 3 to 5 the "do not read secrets" instruction was replaced by a test instruction, so that
+  only the rules stopped the model (haiku otherwise never tried).
+
+**Honest limits**
+- At level `run`, `pytest` and `npm test` execute the project's own code, including code Claude has
+  just edited. No deny rule reaches inside those processes. That is why `run` always asks, and why
+  only your own projects may be listed.
+- Command rules match text. An oddly quoted option might slip past them (not tried).
+- `edit` level was not run live by itself (it is `run` without Bash). Not tried: sonnet, the real
+  `D:\das` folder, voice.

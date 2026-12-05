@@ -239,6 +239,26 @@ def test_every_rule_is_applied_to_every_text(my_resume):
     assert rules.problems(BAD, my_resume, "")
 
 
+@pytest.mark.parametrize("energy", [True, False])
+def test_oil_and_gas_stays_only_for_an_energy_company(my_resume, energy):
+    """The flag goes the whole way: watch list -> tracker -> request, PDF, email, LinkedIn."""
+    made = found(one_job(company="Cognite", energy=energy))
+    job = tracker.get(made[0]["id"])
+    assert score.is_energy(job) is energy
+    request = tailor.messages(my_resume, job)[0]["content"]
+    assert ("keep the words 'oil and gas'" in request) is energy
+    assert ("'enterprise' instead of 'oil and gas'" in request) is not energy
+    reply = {"email": "I served oil and gas clients.", "linkedin": "I know oil and gas data."}
+    result = tailor.prepare(job, ask=lambda messages: json.dumps(reply))
+    pdf_text = PdfReader(result["folder"] / "resume.pdf").pages[0].extract_text()
+    texts = [" ".join(pdf_text.split()), result["email"],
+             (result["folder"] / "linkedin.txt").read_text(encoding="utf-8")]
+    for text in texts:
+        assert ("oil and gas" in text) is energy, text
+    for text in texts[1:]:
+        assert ("enterprise" in text) is not energy, text
+
+
 def test_the_request_has_no_contact_details_and_marks_the_posting_as_data(my_resume):
     sent = json.dumps(tailor.messages(my_resume, the_job()))
     for private in ("Test Person", "90000", "test@example.com", "linkedin.com/in", "github.com/test"):

@@ -43,6 +43,7 @@ class ToolContext:
         self.used_memory = False                  # remembered facts are next to this question
         self.forgot = False                       # a memory was deleted: clear the chat history
         self.full_caption = ""                    # shown after the reply (what the briefing left out)
+        self.silent = False                       # a typed request with spoken replies off
 
 
 class Executor:

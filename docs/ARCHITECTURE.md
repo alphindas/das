@@ -603,3 +603,16 @@ sources.py -> filters.py -> score.py (local e5) -> tracker.py (data/jobs.db, job
 
 `resume.py` / `import_resume.py` handle `secrets/resume.json`. Nothing is sent or applied.
 Without voice: `python -m backend.jobs.find`.
+
+## Claude Code by voice (`backend/coding/`, voice tools in `backend/tools/code.py`)
+
+```
+"ask Claude Code to ..." -> tool (your words must name Claude) -> command.py: allow-listed git repo,
+level, flags checked -> yes/no (edit, run) -> job.py: claude -p in the background
+-> idle? -> DAS speaks the summary; answer and changed files in the side panel and data/code/
+```
+
+- `command.py` holds the safety rules (tools per level, deny list, environment).
+- `job.py` holds the one running job: timeout, cancel, git status before and after, and a Windows
+  job object so no process is left behind.
+- Nothing is committed: check the changes with `git diff`.

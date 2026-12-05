@@ -128,6 +128,13 @@ JOBS_DB = DATA_DIR / "jobs.db"                            # the tracker
 REMOTIVE_CACHE = DATA_DIR / "remotive_cache.json"
 JOBS_DIR = PROJECT_DIR / "jobs"                           # tailored files and tracker.csv; gitignored
 
+# ---------- coding help: "ask Claude Code to..." (backend/coding/) ----------
+CODE_PROJECTS_FILE = SECRETS_DIR / "code_projects.json"   # the only folders Claude Code may work in
+CODE_OUTPUT_DIR = DATA_DIR / "code"                       # whole answers, gitignored
+CODE_MODEL = os.getenv("DAS_CODE_MODEL", "sonnet")
+CODE_TIMEOUT_SECONDS = 600       # a job that takes longer is stopped
+CODE_MAX_TURNS = 25
+
 # ---------- morning briefing ----------
 BRIEFING_STATE_FILE = DATA_DIR / "briefing_state.json"    # the day it was last given
 BRIEFING_AUTO = os.getenv("DAS_MORNING_BRIEFING", "1") != "0"   # "0": only when you say it

@@ -175,6 +175,7 @@ class Turn:
         self._token_count = 0
         self._token_window_start = time.perf_counter()
         self.ctx = ToolContext(timer, send, self._tool_state, self.ask_approval)
+        self.ctx.silent = silent
         self.ctx.ask_short = self._ask_with_buttons if silent else self.ask_short
         self.ctx.speak = self.speak
         self.ctx.read_aloud = self.read_aloud

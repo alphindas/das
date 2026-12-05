@@ -105,6 +105,12 @@ _JOB_RULES = (
 )
 
 
+_CODE_RULES = (
+    "CODING: only when the user says Claude, call ask_claude_code. It runs in the background: say it has "
+    "started, never what it will find."
+)
+
+
 _EVERYDAY_RULES = (
     "REMINDERS: for a length of time use set_timer; for something to remember use set_reminder; for "
     "an alarm use set_alarm. None of these is a calendar event unless the user says calendar or "
@@ -119,8 +125,8 @@ _EVERYDAY_RULES = (
 )
 
 _BASIC_RULES = (
-    "You do not have email, calendar, WhatsApp message or job search tools yourself. If the request needs "
-    "them (checking or sending mail, events, messaging a person, jobs), or needs several steps, call "
+    "You do not have email, calendar, WhatsApp message, job search or Claude Code tools yourself. If the request needs "
+    "them (checking or sending mail, events, messaging a person, jobs, Claude Code), or needs several steps, call "
     "ask_bigger_model and say nothing else. Opening a website, including WhatsApp, you can do."
 )
 
@@ -131,7 +137,7 @@ def build_system_prompt(route="big"):
     """The long, FIXED part of the instructions. It must be byte-identical on every turn, so
     that Groq's prompt cache hits (cached tokens do not count towards the limits). Anything
     that changes (date, time) goes into build_time_note() instead."""
-    rules = _BASIC_RULES if route == "small" else f"{_MAIL_RULES} {_WHATSAPP_RULES} {_JOB_RULES}"
+    rules = _BASIC_RULES if route == "small" else f"{_MAIL_RULES} {_WHATSAPP_RULES} {_JOB_RULES} {_CODE_RULES}"
     return (f"{_BASE_PROMPT} {_CLOCK_RULE} {_FRESHNESS_RULES} {_TOOL_RULES} {_LIVE_RULE} {_EVERYDAY_RULES} "
             f"{_SUMS_RULE} {_TRANSLATE_RULE} {_PC_RULE} {_MEDIA_RULE} {_MEMORY_RULE} {rules}")
 

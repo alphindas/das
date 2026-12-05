@@ -61,6 +61,7 @@ BIG_ENGLISH = {
                           r"appointments?|events?|reply|am i free",
     "message word": r"whats ?app|message|text (to )?\w+ (that|saying)",
     "job word": r"jobs?|resume|recruiter|cover letter",
+    "coding word": r"claude|cloud code|clod code|coding job",
     "read aloud": r"read .{0,40}(?:aloud|out loud)|read (?:it|that|this) out",
     "several steps": r"and then|after that|then (open|send|search|read|add|copy|take)|"
                      r"and (also )?(open|send|search|read|add|copy|take|tell|email|mail)",
@@ -70,6 +71,7 @@ BIG_MALAYALAM = {
                            "അപ്പോയിന്റ്", "ഇൻബോക്സ്"),
     "message word": ("വാട്സ", "വാട്ട്സ", "മെസ്സേജ്", "മെസേജ്", "സന്ദേശം"),
     "job word": ("ജോലി", "റെസ്യൂമെ"),
+    "coding word": ("ക്ലോഡ്", "ക്ലൗഡ് കോഡ്", "കോഡിംഗ്"),
     "several steps": ("എന്നിട്ട്", "അതിനു ശേഷം", "അതിന് ശേഷം"),
 }
 

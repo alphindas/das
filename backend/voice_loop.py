@@ -27,6 +27,8 @@ from backend.audio.wake import is_wake_word, load_wake_model, wait_for_wake_word
 from backend.brain import router
 from backend.brain.agent import Agent
 from backend.briefing import daily
+from backend.coding import command as coding_command
+from backend.coding import job as coding
 from backend.conversation import Conversation, is_end, why_ignore
 from backend.errors import console_line, friendly_message
 from backend.memory import embed, sensitive, store
@@ -225,6 +227,7 @@ class Assistant:
         self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
         self.mic.watch_devices()
         self.scheduler.start()
+        coding_command.check_projects()       # logs the listed folders that cannot be used
         embed.load_in_background(then=store.backfill)
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 
@@ -249,6 +252,7 @@ class Assistant:
         except KeyboardInterrupt:
             print("\n[DAS] Bye!")
         finally:
+            coding.manager.shutdown()         # no claude process is left behind
             self.scheduler.stop()
             self.set_state("sleeping")
             self.player.stop()
@@ -284,11 +288,18 @@ class Assistant:
                 return self.ring_now()
             if not self.typed.empty():
                 return self.respond_typed()
+            if coding.manager.done_event.is_set():     # only here: DAS is idle
+                return self.tell_coding_job()
             self.set_state("sleeping")
             took = wait_for_wake_word(self.wake, self.mic,
-                                      interrupt=AnyEvent(self.scheduler.due_event, self.typed_event))
+                                      interrupt=AnyEvent(self.scheduler.due_event, self.typed_event,
+                                                         coding.manager.done_event))
             if took is None:
-                return self.ring_now() if self.scheduler.due_event.is_set() else self.respond_typed()
+                if self.scheduler.due_event.is_set():
+                    return self.ring_now()
+                if not self.typed.empty():
+                    return self.respond_typed()
+                return self.tell_coding_job() if coding.manager.done_event.is_set() else (False, None)
             timer.set("wake", took)
             self.briefing_pending = daily.is_due()
             self.set_state("waking")
@@ -571,6 +582,20 @@ class Assistant:
         if result.barge_in:
             return True, (self.mic.recent() if config.BARGE_IN == "voice" else None)
         return False, None
+
+    # ---------- the coding job ----------
+    def tell_coding_job(self):
+        """Say a finished coding job's summary; the whole answer goes to the screen. Called only
+        when DAS is idle. Claude's words are outside text: never sent to the model or the log.
+        Returns (barged_in, preroll)."""
+        report = coding.manager.take()
+        if report is None:
+            return False, None
+        self.send({"type": "caption", "who": "das", "lang": report["lang"], "final": True,
+                   "text": coding.screen(report)})
+        if report["silent"]:                          # asked by typing, spoken replies off
+            return False, None
+        return self.after_fixed(self.say(" ".join(coding.spoken(report)), report["lang"], private=True))
 
     # ---------- reminders, timers, alarms ----------
     def say(self, line, lang, private=False):

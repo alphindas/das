@@ -69,6 +69,12 @@ def meaning_share(description, resume_vectors):
     return float(np.clip((best.mean() - LOW) / (HIGH - LOW), 0, 1))
 
 
+def is_energy(one):
+    """An energy company (marked "energy": true in the watch list). Used for the small bonus
+    here, and by the resume rules: only then does "oil and gas" stay as written."""
+    return bool(one.get("energy"))
+
+
 def fit_points(one):
     """(0..20, the reasons)."""
     kind = filters.title_kind(one["title"], one["description"])
@@ -81,7 +87,7 @@ def fit_points(one):
     points += 2 if years is None else 4
     if years is not None:
         reasons.append(f"asks {years} years")
-    if one.get("energy"):
+    if is_energy(one):
         points += 2
         reasons.append("energy company")
     if one.get("visa"):

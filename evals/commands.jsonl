@@ -86,3 +86,7 @@
 {"id": 86, "text": "എനിക്ക് പറ്റിയ പുതിയ ജോലികൾ കണ്ടുപിടിക്കൂ", "expected": "find_jobs", "lang": "ml", "set": "block4"}
 {"id": 87, "text": "Prepare the application for job 2", "expected": "prepare_application", "lang": "en", "set": "block4"}
 {"id": 88, "text": "Mark job 1 as applied", "expected": "update_job", "lang": "en", "set": "block4"}
+{"id": 89, "text": "Ask Claude Code to explain the router in DAS", "expected": "ask_claude_code", "lang": "en", "set": "block5"}
+{"id": 90, "text": "Ask Claude Code to fix the typo in the DAS readme", "expected": "ask_claude_code", "lang": "en", "set": "block5"}
+{"id": 91, "text": "Is the coding job done?", "expected": "coding_job_status", "lang": "en", "set": "block5"}
+{"id": 92, "text": "Cancel the coding job", "expected": "cancel_coding_job", "lang": "en", "set": "block5"}

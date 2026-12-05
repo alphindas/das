@@ -21,7 +21,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, company TEXT, title TEXT, location TEXT, url TEXT, source TEXT,
     description TEXT, score INTEGER, reasons TEXT, missing TEXT, status TEXT NOT NULL DEFAULT 'found',
-    found_at TEXT, applied_at TEXT, folder TEXT
+    found_at TEXT, applied_at TEXT, folder TEXT, energy INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS shown (number INTEGER PRIMARY KEY, job_id TEXT NOT NULL);
 """
@@ -54,11 +54,11 @@ def save(scored, now=None):
         for one in scored:
             db.execute(
                 "INSERT INTO jobs (id, company, title, location, url, source, description, score, reasons, "
-                "missing, found_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "missing, found_at, energy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "score=excluded.score, reasons=excluded.reasons, missing=excluded.missing, "
-                "description=excluded.description",
+                "description=excluded.description, energy=excluded.energy",
                 (one["id"], one["company"], one["title"], one["location"], one["url"], one["source"],
-                 one["description"], one["score"], json.dumps(one["reasons"]), json.dumps(one["missing"]), now))
+                 one["description"], one["score"], json.dumps(one["reasons"]), json.dumps(one["missing"]), now, int(bool(one.get("energy")))))
 
 
 def get(job_id):

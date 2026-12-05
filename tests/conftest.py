@@ -24,7 +24,8 @@ def no_real_state_files(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "BRIEFING_STATE_FILE", tmp_path / "briefing_state.json")
     for name, file in (("JOB_WATCHLIST_FILE", "job_watchlist.json"), ("RESUME_PDF", "resume.pdf"),
                        ("RESUME_FILE", "resume.json"), ("JOBS_DB", "jobs.db"),
-                       ("REMOTIVE_CACHE", "remotive.json"), ("JOBS_DIR", "jobs")):
+                       ("REMOTIVE_CACHE", "remotive.json"), ("JOBS_DIR", "jobs"),
+                       ("CODE_PROJECTS_FILE", "code_projects.json"), ("CODE_OUTPUT_DIR", "code")):
         monkeypatch.setattr(config, name, tmp_path / file)
     monkeypatch.setattr(failover, "_health", failover.SarvamHealth(SarvamUsage()))
 
