@@ -7,6 +7,16 @@ contextBridge.exposeInMainWorld('das', {
   minimize: () => ipcRenderer.send('window:minimize'),
   close: () => ipcRenderer.send('window:close'),
 
+  openLogs: () => ipcRenderer.send('app:open-logs'),
+
+  // Shown or hidden (minimized counts as hidden): drawing stops while hidden.
+  isWindowVisible: () => ipcRenderer.invoke('window:is-visible'),
+  onWindowVisible: (callback) => {
+    const listener = (_event, visible) => callback(visible === true)
+    ipcRenderer.on('window:visible', listener)
+    return () => ipcRenderer.removeListener('window:visible', listener)
+  },
+
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSetting: (key, value) => ipcRenderer.send('settings:set', key, value),
   onSettingsChanged: (callback) => {

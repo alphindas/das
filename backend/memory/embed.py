@@ -54,9 +54,13 @@ def load():
         return _model is not None
 
 
-def load_in_background(then=None):
+def load_in_background(then=None, failed=None):
+    """then(): called when the model is ready. failed(): called if it cannot be loaded."""
     def work():
-        if load() and then:
+        if not load():
+            if failed:
+                failed()
+        elif then:
             try:
                 then()
             except Exception as e:

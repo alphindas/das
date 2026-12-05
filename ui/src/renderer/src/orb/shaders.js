@@ -8,7 +8,7 @@
 //
 // State numbers match the order in states.js:
 // 0 sleeping, 1 waking, 2 listening, 3 thinking,
-// 4 tool,     5 speaking, 6 approval, 7 error
+// 4 tool,     5 speaking, 6 approval, 7 error, 8 alarm
 
 export const vertexShader = /* glsl */ `
   uniform float uTime;           // seconds since start
@@ -17,7 +17,9 @@ export const vertexShader = /* glsl */ `
   uniform float uSpeech;         // smoothed speech level, 0..1
   uniform float uWakeAge;        // seconds since "waking" began
   uniform float uErrorAge;       // seconds since "error" began
-  uniform float uWeights[8];     // how much of each state is showing (adds to 1)
+  uniform float uWeights[9];     // how much of each state is showing (adds to 1)
+  uniform float uBoot;           // 0 = scattered cloud, 1 = gathered into the orb
+  uniform float uDensity;        // share of the particles that is drawn, 0..1
   uniform vec3  uToolTarget;     // where the tool icon is, in 3D
   uniform float uPointSize;      // particle size in world units
   uniform float uPixelHeight;    // canvas height in real pixels
@@ -27,6 +29,7 @@ export const vertexShader = /* glsl */ `
 
   varying float vAlpha;
   varying float vSpark;
+  varying float vMix;            // how far towards the state's second colour
 
   const float TAU = 6.28318530718;
 
@@ -79,12 +82,12 @@ export const vertexShader = /* glsl */ `
     return n * (1.0 + burst * (0.15 + 0.6 * aSeed.x) + bounce);
   }
 
-  // 2: ripples run over the surface; louder mic means taller ripples.
+  // 2: ripples run over the surface; louder mic means a bigger, rougher sphere.
   vec3 listeningPosition(vec3 n) {
     float wave1 = sin(dot(n, vec3(0.62, 0.74, 0.25)) * 13.0 - uTime * 7.0);
     float wave2 = sin(dot(n, vec3(-0.71, 0.18, 0.68)) * 10.0 - uTime * 5.2);
-    float height = 0.012 + uMic * 0.085;
-    float radius = 0.97 + uMic * 0.07 + (wave1 + wave2) * height;
+    float height = 0.01 + uMic * 0.04;
+    float radius = 0.93 + uMic * 0.2 + (wave1 + wave2) * height;
     return n * radius;
   }
 
@@ -136,17 +139,24 @@ export const vertexShader = /* glsl */ `
     return p + (aSeed.wxy - 0.5) * 0.16 * sin(t * 3.14159);
   }
 
-  // 5: the whole orb pulses with the speech level.
+  // Rings that start at the point facing you and travel outwards, -1..1.
+  float speechRipple(vec3 n) {
+    float fromFront = acos(clamp(n.z, -1.0, 1.0));
+    return sin(fromFront * 13.0 - uTime * 9.0);
+  }
+
+  // 5: the whole orb pulses with the speech level, and ripples run outwards.
   vec3 speakingPosition(vec3 n) {
     float surface = wobble(n * 2.2, uTime * 2.3);
-    float radius = 0.93 + uSpeech * 0.17 + surface * (0.025 + uSpeech * 0.16);
+    float radius = 0.93 + uSpeech * 0.15 + surface * (0.02 + uSpeech * 0.08);
+    radius += speechRipple(n) * uSpeech * 0.09;
     return n * radius;
   }
 
-  // 6: a steady, still sphere that is waiting for you.
+  // 6: a still sphere that slowly pulses while it waits for you.
   vec3 approvalPosition(vec3 n) {
-    float shell = 0.98 + 0.04 * aSeed.w;
-    return n * shell * (1.0 + 0.012 * sin(uTime * 2.4));
+    float shell = 0.97 + 0.04 * aSeed.w;
+    return n * shell * (1.0 + 0.035 * sin(uTime * 3.6));
   }
 
   // 7: particles scatter, then slowly re-form.
@@ -156,6 +166,13 @@ export const vertexShader = /* glsl */ `
     vec3 chaos = (aSeed.xzw - 0.5) * scatter * 1.3;
     float jitter = 0.008 + scatter * 0.05;
     return outward + chaos + drift(n * 3.0, uTime * 3.0) * jitter;
+  }
+
+  // 8: a quicker, bigger pulse: something is ringing.
+  vec3 alarmPosition(vec3 n) {
+    float beat = pow(0.5 + 0.5 * sin(uTime * 7.5), 3.0);
+    float shell = 0.94 + 0.08 * aSeed.w;
+    return n * shell * (0.94 + 0.16 * beat);
   }
 
   void main() {
@@ -176,7 +193,15 @@ export const vertexShader = /* glsl */ `
     ADD_STATE(5, speakingPosition)
     ADD_STATE(6, approvalPosition)
     ADD_STATE(7, errorPosition)
+    ADD_STATE(8, alarmPosition)
     p /= used;
+
+    // Start-up and wake: the particles come in from a wide, slowly drifting cloud.
+    float gathered = uBoot * uBoot * (3.0 - 2.0 * uBoot);
+    if (gathered < 0.999) {
+      vec3 cloud = n * (1.6 + 2.4 * aSeed.x) + (aSeed.yzw - 0.5) * 2.0 + drift(n * 2.0, uTime * 0.25) * 0.25;
+      p = mix(cloud, p, gathered);
+    }
 
     vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * viewPosition;
@@ -199,12 +224,28 @@ export const vertexShader = /* glsl */ `
       vAlpha = mix(vAlpha, fade, uWeights[4]);
     }
 
-    // Fade out near the edges of the orb area, so big bursts never end in a
-    // hard straight line.
+    // Fade out towards the edges of the orb area, in an oval, so big bursts and clouds
+    // never show the rectangle they are drawn in. (The tool stream flies near a corner,
+    // so it only fades at the very edge.)
     vec2 screen = abs(gl_Position.xy / gl_Position.w);
-    vAlpha *= 1.0 - smoothstep(0.76, 0.99, max(screen.x, screen.y));
+    float oval = 1.0 - smoothstep(0.58, 1.02, length(screen));
+    float box = 1.0 - smoothstep(0.76, 0.99, max(screen.x, screen.y));
+    vAlpha *= isStreamParticle() ? mix(oval, box, uWeights[4]) : oval;
+    vAlpha *= mix(0.45 + 0.55 * uWeights[1], 1.0, gathered);
+
+    // Second colour: a swirl while thinking, ripple crests while speaking.
+    float swirl = 0.5 + 0.5 * sin(atan(p.z, p.x) * 2.0 + p.y * 2.5 - uSpin * 2.0);
+    float crest = smoothstep(0.35, 1.0, speechRipple(n));
+    float mixed = uWeights[3] * swirl
+                + uWeights[5] * clamp(uSpeech * (0.35 + 0.9 * crest), 0.0, 1.0)
+                + uWeights[1] * aSeed.y
+                + (uWeights[4] + uWeights[6] + uWeights[8]) * step(0.8, aSeed.x);
+    vMix = clamp(mixed, 0.0, 1.0);
 
     vSpark = spark;
+
+    // Fewer particles (loading screen): move the rest off screen.
+    if (random(aSeed.x + 9.1) > uDensity) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 `
 
@@ -212,21 +253,58 @@ export const vertexShader = /* glsl */ `
 // round dot. With "additive" blending, overlapping dots add up into a glow.
 export const fragmentShader = /* glsl */ `
   uniform vec3 uColor;
+  uniform vec3 uColor2;
   uniform float uBrightness;
 
   varying float vAlpha;
   varying float vSpark;
+  varying float vMix;
 
   void main() {
     float d = length(gl_PointCoord - 0.5) * 2.0;          // 0 centre, 1 edge
     if (d > 1.0) discard;
 
     float soft = pow(1.0 - d, 1.5);
-    vec3 color = uColor * uBrightness;
+    vec3 color = mix(uColor, uColor2, vMix) * uBrightness;
     color = mix(color, vec3(1.0), vSpark * 0.55);
 
     // uColor is already an ordinary screen (sRGB) colour, so it is written out
     // as it is. Converting it again would turn orange into yellow.
     gl_FragColor = vec4(color, soft * vAlpha);
+  }
+`
+
+// ---------- glow ----------
+// The particles are drawn once more into a small image, blurred, and added on top.
+
+export const glowVertexShader = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`
+
+// A 9-sample blur in one direction (run once across, once down).
+export const blurFragmentShader = /* glsl */ `
+  uniform sampler2D uImage;
+  uniform vec2 uStep;          // one sample's distance, in image coordinates
+  varying vec2 vUv;
+  void main() {
+    vec3 sum = texture2D(uImage, vUv).rgb * 0.227;
+    sum += (texture2D(uImage, vUv + uStep * 1.38).rgb + texture2D(uImage, vUv - uStep * 1.38).rgb) * 0.316;
+    sum += (texture2D(uImage, vUv + uStep * 3.23).rgb + texture2D(uImage, vUv - uStep * 3.23).rgb) * 0.070;
+    gl_FragColor = vec4(sum, 1.0);
+  }
+`
+
+export const glowFragmentShader = /* glsl */ `
+  uniform sampler2D uImage;
+  uniform float uStrength;
+  varying vec2 vUv;
+  void main() {
+    vec3 glow = texture2D(uImage, vUv).rgb * uStrength;
+    // The canvas is see-through, so the glow needs an alpha at least as big as its colour.
+    gl_FragColor = vec4(glow, clamp(max(glow.r, max(glow.g, glow.b)), 0.0, 1.0));
   }
 `

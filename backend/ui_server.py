@@ -42,7 +42,7 @@ class UiServer:
                  dev=None, token_path=None, host=None, port=None, get_notice=None, get_usage=None,
                  on_alert_action=None, get_alerts=None, on_text=None, on_choose=None, on_wifi_on=None,
                  on_conversation_end=None, on_conversation_setting=None, get_memory=None,
-                 on_memory_forget_all=None):
+                 on_memory_forget_all=None, get_dashboard=None, get_startup=None):
         """
         on_approve(id, ok): called when the UI sends approve
         waiting_approvals(): list of {"id","text"} to show again after a (re)connect
@@ -58,6 +58,8 @@ class UiServer:
         on_conversation_setting(on): optional; "Keep listening after a reply".
         get_memory(): optional; returns the "memory" message (how many are saved).
         on_memory_forget_all(): optional; "Forget everything", confirmed in Settings.
+        get_dashboard(): optional; every dashboard panel, for a UI that has just connected.
+        get_startup(): optional; the startup steps, for the loading screen.
         """
         self._on_approve = on_approve
         self._waiting_approvals = waiting_approvals
@@ -73,6 +75,8 @@ class UiServer:
         self._on_conversation_setting = on_conversation_setting  # the Settings switch
         self._get_memory = get_memory
         self._on_memory_forget_all = on_memory_forget_all
+        self._get_dashboard = get_dashboard
+        self._get_startup = get_startup
         self.dev = config.DEV if dev is None else dev
         self.token_path = Path(token_path) if token_path else default_token_path()
         self.host = host or config.WS_HOST
@@ -205,6 +209,8 @@ class UiServer:
             with self._state_lock:
                 state = self._last_state
             await ws.send(json.dumps(state, ensure_ascii=False))
+            if self._get_startup:        # first: the loading screen is what is on screen now
+                await ws.send(json.dumps(self._get_startup(), ensure_ascii=False))
             notice = await asyncio.to_thread(self._get_notice) if self._get_notice else None
             if isinstance(notice, str) and notice:
                 await ws.send(json.dumps({"type": "notice", "text": notice}, ensure_ascii=False))
@@ -214,6 +220,9 @@ class UiServer:
             if self._get_memory:
                 memory = await asyncio.to_thread(self._get_memory)
                 await ws.send(json.dumps(memory, ensure_ascii=False))
+            if self._get_dashboard:
+                panels = await asyncio.to_thread(self._get_dashboard)
+                await ws.send(json.dumps(panels, ensure_ascii=False))
             if self._get_alerts:
                 for message in await asyncio.to_thread(self._get_alerts):
                     await ws.send(json.dumps(message, ensure_ascii=False))

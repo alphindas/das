@@ -930,6 +930,15 @@ guaranteed. **No cause found on our side.** One real moving byte was fixed (afte
 history dropped one old message every turn; now cut to 6 in one go), and each request now logs a
 prefix id and its cached tokens. Still true: a reply over 400 characters is shortened once.
 
+*Update (5 Dec 2026, from `logs/backend.log`, no Groq calls):* "cached 0" on the first call of a
+tool turn again, 3.5 minutes after a hit with the same model and prefix, while the second call of
+that turn hit. Our prefix is unchanged, so this is on Groq's side (their docs: hits are not
+guaranteed; entries expire after 2 hours without use, so it was not plain expiry). The long run of
+misses after it had a different cause: gpt-oss-20b had used up its day, so requests went to
+gpt-oss-120b (its own, cold cache) and qwen (Groq's docs list no caching for it). The log could not
+show this, because the prefix id left the model out. **Change:** the model name is now part of the
+prefix id. Nothing was changed in the prompt.
+
 **2. The model asked AM / PM itself.** Cause: the tool's spoken question was saved in history as
 DAS's own words with no tool call, and the model copied it (3 of 4 later tries). The question is no
 longer kept. Approval questions and "Please say yes or no." are left out of history the same way
@@ -1492,3 +1501,73 @@ project was listed in `secrets/code_projects.json`. Reproduced with the same pip
 
 **Tests.** `tests/test_startup.py`: a child does not inherit the pipe; a timeout ends although a
 grandchild keeps the output open. Full run: 1439 passed, 29 skipped.
+
+## Block 7: dashboard UI and loading screen (5 Dec 2026)
+
+**Decided (by me)**
+- One responsive layout and a title-bar button between 480x720 and 1280x720; size and position kept
+  per mode. Alternative: two separate windows, or dashboard only.
+- Groq tokens: non-cached prompt + completion, evals included, "used up" on a daily 429.
+- Tool state is indigo, not gold: amber only ever means "needs your yes".
+- Panels about every 5 s and the orb at 18 fps while asleep.
+- Loading screen from my own design: the figure is one cropped layer, everything else is code;
+  at least 1.2 s; a real checklist.
+
+**Decided in the build**
+- Token window: rolling 24 h in hourly buckets. Groq's docs do not say whether the day is rolling or
+  has a fixed reset; rolling can only over-count. Shown with "~".
+- Real data only. Demo mode shows dashes in every panel.
+- CPU is worked out from `psutil.cpu_times()`: `cpu_percent` keeps its history per thread and showed
+  a false 0 % from a new one.
+- The latency split is added up in the backend and sent with `brain`.
+- Glow: a small pass of our own (half size, blur at a quarter). Alternative: Three's post-processing.
+- Window size is saved only when I drag or resize: with 125 % scaling, saving what Windows reports
+  made the window grow a few pixels at each start.
+- Slow motion (rings, dust, shimmer, graph, loading blinks) is moved from the orb's frame loop, not
+  by CSS animations. A running CSS animation redraws at the screen's 144 Hz; see the table.
+  Alternative: remove the motion, or `steps()` timing (measured: still 51 %).
+- Loading figure: soft silhouette cut into the picture's alpha, normal blending, rings and lightning
+  behind it, eye glow on top. Alternative: a soft oval mask (hides the rings).
+- Loading screen: once per app start. Skipped in demo mode and after a hidden start at login; a
+  wake, alarm or question ends it at once; a backend that sends no steps ends it after 3 s. An
+  external DAS that is already ready still shows it for the 1.2 s.
+- `core` is ticked by the backend when the UI server is up. Google also warns when there is no login.
+- Not shown: the restart try number (the app reports only "Restarting in N s").
+
+**Measured** (30 s each, Electron only; GPU = 3D engine of the Intel UHD, which Electron uses here,
+not the RTX 3050; 144 Hz screen, 125 % scaling, 1280x720 window; CPU = Electron's own figure summed
+over its processes)
+
+| State | CPU % | GPU % |
+|---|---|---|
+| Asleep | 2.8 | 6.2 |
+| Listening | 11.4 | 39.4 |
+| Thinking | 11.7 | 39.8 |
+| Speaking | 11.2 | 38.7 |
+| Reduced effects, thinking | 2.8 | 5.4 |
+| Reduced effects, asleep | 2.8 | 5.6 |
+| Window hidden | 0.4 | 0.7 |
+| Loading screen | 8.4 | 50.0 |
+| Loading screen, reduced | 2.9 | 11.6 |
+
+Before the motion was moved into the orb loop: listening 72.8 % GPU, loading 74.9 %. Awake is still
+not cheap: about 16 % is the orb itself, the rest is redrawing the window around it. "Reduced
+effects" is the setting for battery use.
+
+**Seen at startup:** one real start took 17 s before the UI server was up (earlier logs: 6 to 28 s).
+It is importing, mostly openwakeword's scikit-learn. Until then the loading screen can only show
+"Starting DAS core". Not changed in this block.
+
+**Not checked yet** (needs me): a voice test that the first word after "Hey Jarvis" is not lost;
+panels following a real alarm, Claude Code job and Wi-Fi/Bluetooth switch; startup with Wi-Fi off
+and with the mic unplugged; tray, hotkey and window size across a restart; tokens against Groq's
+console.
+
+*Update (5 Dec 2026): subtle glow, asked for after seeing the build.* Panels, orb halo (breathing),
+clock / CPU / RAM / battery / temperature, filled bars. Off in reduced effects. Loading screen
+unchanged (it already glows). The panel glow is a `drop-shadow` on the boxes around the panels,
+because the cut corners clip a `box-shadow`. The bars' old glow was clipped by the bar and never
+showed. The halo breathes from the orb loop, not CSS, and only while awake: asleep it is held
+still (decided by me, to keep sleeping cheap). GPU with it breathing asleep too: 6.0 -> 8.3 %,
+listening 32.8 -> 35.2 % (30 s each, one run; readings vary by a few points). Asleep was not
+measured again after holding it still.

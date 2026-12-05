@@ -18,7 +18,7 @@ import secrets
 import threading
 import time
 
-from backend import alert_text, config, ring
+from backend import alert_text, config, ring, startup
 from backend.audio import chime, failover, local_stt, local_tts, other_audio
 from backend.audio.player import Player
 from backend.audio.record import MicError, Microphone, SileroVAD, record_command, wait_for_speech
@@ -61,11 +61,14 @@ class AnyEvent:
 
 
 class Assistant:
+    dashboard = None        # backend/dashboard.py; set by main.py
+
     def __init__(self):
         self.ui = None                       # set by attach_ui()
         self.gate = ApprovalGate(self.send)
         self.executor = Executor()
         self.state = "sleeping"
+        self.startup = startup.StartupReport(send=self.send)    # the loading screen
         self.mic = None
         self.player = None
         self.limits = router.Limits(config.GROQ_LIMITS_FILE)
@@ -120,6 +123,8 @@ class Assistant:
         self.send({"type": "notice", "text": self.notices()})
         self.send(self.usage_message())
         self.send(self.memory_message())
+        if self.dashboard is not None:
+            self.dashboard.refresh()
 
     def memory_message(self):
         """How many memories there are, for Settings."""
@@ -219,18 +224,27 @@ class Assistant:
 
     # ---------- the loop ----------
     def run(self):
-        self.agent = Agent(self.limits)
-        self.wake = load_wake_model()
-        self.vad = SileroVAD()
-        self.mic = Microphone()
-        self.player = Player()
-        self.open_microphone_when_ready()     # the speaker is opened per reply, see Player.start()
-        self.mic.watch_devices()
-        self.scheduler.start()
+        report = self.startup                 # the loading screen: one line per real step
+        startup.run_checks(report)            # network, Groq, Google: on their own threads
+        with report.step("tools", "The tools could not be set up"):
+            self.agent = Agent(self.limits)
+        with report.step("wake", "The wake word model could not load"):
+            self.wake = load_wake_model()
+        report.ok("wake")
+        with report.step("speech", "Speech could not start"):
+            self.vad = SileroVAD()
+            self.mic = Microphone()
+            self.player = Player()
+            self.open_microphone_when_ready() # the speaker is opened per reply, see Player.start()
+            self.mic.watch_devices()
+        report.ok("speech", "offline voice" if failover.health().offline() else "online voice")
+        with report.step("tools", "The reminders could not start"):
+            self.scheduler.start()
+        report.ok("tools")
         # Only logs the listed folders that cannot be used. It runs git, so not on this thread.
         threading.Thread(target=coding_command.check_projects, name="check-projects",
                          daemon=True).start()
-        embed.load_in_background(then=store.backfill)
+        startup.load_memory_model(report, then=store.backfill)
         print(f"[DAS] Ready (barge-in: {config.BARGE_IN}). Press Ctrl+C to quit.")
 
         barged_in = False
@@ -270,6 +284,7 @@ class Assistant:
                 return
             except Exception as e:
                 print(f"[DAS] The microphone is not ready ({type(e).__name__}); trying again.")
+                self.startup.fail("speech", "Microphone not ready, retrying…")
                 self.show_error(e)
                 time.sleep(MIC_RETRY_SECONDS)
                 try:
@@ -529,6 +544,8 @@ class Assistant:
         elif result.error is not None:
             self.end_after_reply = "error"
         timer.finish()
+        if self.dashboard is not None:
+            self.dashboard.turn_done(timer.values)
         self.refresh_ui()
         for stage in ("llm_first_token", "tts_first_audio", "total"):
             self.send_latency(timer, stage)

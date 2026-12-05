@@ -87,6 +87,7 @@ def main():
         print("[DAS] Cannot start: " + "; ".join(problems) + ".")
         sys.exit(EXIT_CONFIG)
 
+    from backend.dashboard import Dashboard
     from backend.ui_server import PortInUseError, UiServer
     from backend.voice_loop import Assistant
 
@@ -97,6 +98,10 @@ def main():
     if os.getenv("DAS_LLM_MODEL"):
         print("[DAS] Note: DAS_LLM_MODEL is no longer used. The router picks the model "
               "(DAS_MODEL_SMALL / DAS_MODEL_BIG in .env).")
+    dashboard = Dashboard(assistant, client_count=lambda: ui.client_count())
+    assistant.dashboard = dashboard
+    report = assistant.startup
+    report.begin("core")
     ui = UiServer(
         on_approve=assistant.gate.resolve,
         waiting_approvals=assistant.gate.waiting,
@@ -112,6 +117,8 @@ def main():
         on_conversation_setting=assistant.set_conversation,
         get_memory=assistant.memory_message,
         on_memory_forget_all=assistant.forget_everything,
+        get_dashboard=dashboard.snapshot,
+        get_startup=report.message,
     )
     assistant.attach_ui(ui)
     ui.on_client_change = lambda count: print(f"[DAS] UI connections: {count}")
@@ -126,13 +133,16 @@ def main():
         print(f"[DAS] {e}")
         sys.exit(1)
     try:
+        report.ok("core")
         print(f"[DAS] UI server on ws://{config.WS_HOST}:{config.WS_PORT}/ws"
               f"{' (dev mode: Vite origin allowed)' if config.DEV else ''}")
         notice = assistant.notices()
         if notice:
             print(f"[DAS] {notice}")
+        dashboard.start()
         assistant.run()
     finally:
+        dashboard.stop()
         ui.stop()      # also deletes the token file
 
 

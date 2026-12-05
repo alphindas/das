@@ -76,6 +76,11 @@ def _save_stored(refresh_token, scopes):
         {"refresh_token": refresh_token, "scopes": sorted(scopes), "saved_at": date.today().isoformat()}))
 
 
+def is_connected():
+    """Is a Google login stored on this PC? (Not asked of Google: it may still have ended.)"""
+    return bool((_read_stored() or {}).get("refresh_token"))
+
+
 WARN_FROM_DAY = 6        # Testing mode ends the login after 7 days: warn from day 6
 
 

@@ -11,6 +11,7 @@ import {
   net,
   powerMonitor,
   protocol,
+  screen,
   session,
   shell
 } from 'electron'
@@ -23,6 +24,7 @@ import { BackendProcess } from './backend'
 import { loginItemFor } from './login-item'
 import { balloonForAlert, balloonForMissed } from './notices'
 import { cleanHotkey, registerHotkey, DEFAULT_HOTKEY } from './hotkey'
+import { boundsFor, cleanBounds, cleanMode, minimumFor } from './window-state'
 
 // The built UI is served from app://das instead of file://.
 // That gives it its own Origin, which the backend can check. A web page cannot
@@ -57,6 +59,9 @@ let speakTyped = false // say the replies to typed requests out loud (off by def
 let conversation = true // keep listening after a reply, no wake word needed (on by default)
 let hotkey = DEFAULT_HOTKEY // opens DAS with the cursor in the text box
 let hotkeyOk = true // false: another program has the key
+let reducedEffects = false // fewer particles, no glow or moving decoration
+let windowMode = 'dashboard' // or 'compact'
+let windowBounds = {} // mode -> the last size and position
 
 // Must run before the app is ready.
 protocol.registerSchemesAsPrivileged([
@@ -77,6 +82,9 @@ function loadSavedSettings() {
     speakTyped = saved.speakTyped === true
     conversation = saved.conversation !== false
     hotkey = cleanHotkey(saved.hotkey)
+    reducedEffects = saved.reducedEffects === true
+    windowMode = cleanMode(saved.windowMode)
+    windowBounds = cleanBounds(saved.windowBounds)
   } catch {
     // First run, or a damaged file: keep the defaults.
   }
@@ -85,7 +93,16 @@ function loadSavedSettings() {
 function saveSettings() {
   try {
     mkdirSync(app.getPath('userData'), { recursive: true })
-    const values = { alwaysOnTop, showOnWake, speakTyped, conversation, hotkey }
+    const values = {
+      alwaysOnTop,
+      showOnWake,
+      speakTyped,
+      conversation,
+      hotkey,
+      reducedEffects,
+      windowMode,
+      windowBounds
+    }
     writeFileSync(settingsPath(), JSON.stringify(values, null, 2))
   } catch (error) {
     console.error('Could not save settings:', error.message)
@@ -113,12 +130,15 @@ function autoStartAvailable() {
 function getSettings() {
   return {
     demo: demoMode,
+    startedHidden: startHidden, // started by Windows at login: no loading screen later
     alwaysOnTop,
     showOnWake,
     speakTyped,
     conversation,
     hotkey,
     hotkeyOk,
+    reducedEffects,
+    windowMode,
     autoStart: app.getLoginItemSettings(loginItem()).openAtLogin,
     autoStartAvailable: autoStartAvailable()
   }
@@ -143,6 +163,11 @@ function changeSetting(key, value) {
   } else if (key === 'conversation') {
     conversation = on
     saveSettings()
+  } else if (key === 'reducedEffects') {
+    reducedEffects = on
+    saveSettings()
+  } else if (key === 'windowMode') {
+    switchWindowMode(value)
   } else if (key === 'hotkey') {
     hotkey = cleanHotkey(value)
     applyHotkey()
@@ -171,6 +196,48 @@ function applyHotkey() {
 
 // ---------- window ----------
 
+function workAreas() {
+  const main = screen.getPrimaryDisplay()
+  const others = screen.getAllDisplays().filter((d) => d.id !== main.id)
+  return [main, ...others].map((d) => d.workArea)
+}
+
+// Keep the size and position for the current mode. Called only when YOU resize or move
+// the window: with Windows display scaling, getBounds can read a few pixels bigger than
+// what was set, and saving that on every start would make the window grow day by day.
+function rememberBounds() {
+  if (!mainWindow || mainWindow.isMinimized() || mainWindow.isMaximized()) return
+  windowBounds[windowMode] = mainWindow.getBounds()
+  saveSettings()
+}
+
+// The title-bar button: 480x720 (compact) <-> 1280x720 (dashboard).
+function switchWindowMode(mode) {
+  const next = cleanMode(mode)
+  if (!mainWindow) return
+  // Asked for the mode we are already in (you had dragged it to the other layout's width):
+  // go back to that mode's normal size.
+  if (next === windowMode) delete windowBounds[next]
+  if (mainWindow.isMaximized()) mainWindow.unmaximize()
+  windowMode = next
+  const bounds = boundsFor(next, windowBounds[next], workAreas())
+  // The minimum is lowered first, or Windows refuses the smaller size.
+  mainWindow.setMinimumSize(1, 1)
+  mainWindow.setBounds(bounds)
+  mainWindow.setMinimumSize(...minimumFor(next, screen.getDisplayMatching(bounds).workArea))
+  saveSettings()
+}
+
+// The page stops drawing while nobody can see it. (With backgroundThrottling off, the
+// browser's own "page is hidden" signal never fires.)
+function windowIsVisible() {
+  return Boolean(mainWindow?.isVisible()) && !mainWindow.isMinimized()
+}
+
+function tellVisibility() {
+  mainWindow?.webContents.send('window:visible', windowIsVisible())
+}
+
 function showWindow() {
   if (!mainWindow) return
   poppedByWake = false // the user asked for it: keep it open
@@ -194,11 +261,12 @@ function toggleWindow() {
 }
 
 function createWindow() {
+  const bounds = boundsFor(windowMode, windowBounds[windowMode], workAreas())
+  const [minWidth, minHeight] = minimumFor(windowMode, screen.getDisplayMatching(bounds).workArea)
   mainWindow = new BrowserWindow({
-    width: 480,
-    height: 720,
-    minWidth: 380,
-    minHeight: 560,
+    ...bounds,
+    minWidth,
+    minHeight,
     resizable: true,
     frame: false,
     show: false,
@@ -230,6 +298,11 @@ function createWindow() {
 
   mainWindow.on('show', refreshTrayMenu)
   mainWindow.on('hide', refreshTrayMenu)
+  for (const event of ['show', 'hide', 'minimize', 'restore']) mainWindow.on(event, tellVisibility)
+  // "resized" and "moved" are only your own dragging, not our setBounds calls.
+  mainWindow.on('resized', rememberBounds)
+  mainWindow.on('moved', rememberBounds)
+  mainWindow.setBounds(bounds) // set once more: the first size can be rounded up
 
   // The UI never needs to open new windows or navigate anywhere else.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -393,6 +466,11 @@ function registerIpc() {
   ipcMain.on('window:close', (event) => {
     if (isFromOurUi(event)) mainWindow?.close()
   })
+  // The loading screen's button, when the backend cannot start.
+  ipcMain.on('app:open-logs', (event) => {
+    if (isFromOurUi(event)) shell.openPath(join(PROJECT_DIR, 'logs'))
+  })
+  ipcMain.handle('window:is-visible', (event) => (isFromOurUi(event) ? windowIsVisible() : false))
   ipcMain.handle('settings:get', (event) => (isFromOurUi(event) ? getSettings() : null))
   ipcMain.on('settings:set', (event, key, value) => {
     if (isFromOurUi(event)) changeSetting(key, value)

@@ -74,6 +74,16 @@ def with_status(status=""):
         return [_row(row) for row in db.execute(sql, (status,) if status else ())]
 
 
+def counts():
+    """{"found": every job ever tracked, "applied": the ones you applied to}. Numbers only
+    (for the dashboard). Does not create the database."""
+    if not config.JOBS_DB.exists():
+        return {"found": 0, "applied": 0}
+    with connect() as db:
+        row = db.execute("SELECT COUNT(*) AS found, COUNT(applied_at) AS applied FROM jobs").fetchone()
+    return {"found": row["found"], "applied": row["applied"]}
+
+
 def show(job_ids):
     """This list is now what "job N" refers to."""
     with connect() as db:

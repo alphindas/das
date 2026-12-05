@@ -99,6 +99,12 @@ export default function Settings({ settings, memories, onForgetEverything, onClo
           />
           <Toggle label="Always on top" checked={settings.alwaysOnTop} onChange={set('alwaysOnTop')} />
           <Toggle
+            label="Reduced effects"
+            hint="Fewer particles, no glow or moving decoration, 30 fps. Easier on the PC."
+            checked={settings.reducedEffects}
+            onChange={set('reducedEffects')}
+          />
+          <Toggle
             label="Pop up when DAS wakes"
             hint="Shows the window without taking the keyboard, then hides it again."
             checked={settings.showOnWake}

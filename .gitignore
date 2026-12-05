@@ -14,3 +14,6 @@ data/
 /jobs/
 
 evals/wer/clips/
+
+# UI screenshots (they show real PC data)
+shots/

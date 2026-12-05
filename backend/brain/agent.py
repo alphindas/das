@@ -12,7 +12,7 @@ import groq
 from groq import Groq
 
 from backend import config
-from backend.brain import router
+from backend.brain import groq_usage, router
 from backend.brain.live_state import without_old_answers
 from backend.brain.prompts import build_system_prompt, build_time_note
 from backend.brain.sentences import SentenceSplitter, ThinkFilter
@@ -131,7 +131,7 @@ class Agent:
             hold = route == router.SMALL and use_tools and rounds == 0
             schemas = executor.schemas(route) if use_tools else None
             problem, text, calls = None, "", []
-            before = (stats["prompt_tokens"], stats["cached_tokens"])
+            before = (stats["prompt_tokens"], stats["cached_tokens"], stats["completion_tokens"])
             try:
                 stream = self._open_stream(route, messages, schemas, cancel, stats)
                 if stream is None:
@@ -170,6 +170,9 @@ class Agent:
             if stats["prompt_tokens"] > before[0]:      # one line per request, to see cache misses
                 print(f"[DAS] tokens: prompt {stats['prompt_tokens'] - before[0]}, "
                       f"cached {stats['cached_tokens'] - before[1]}")
+                groq_usage.add(stats["model"], stats["prompt_tokens"] - before[0],
+                               stats["cached_tokens"] - before[1],
+                               stats["completion_tokens"] - before[2])
 
             if problem:
                 print(f"[DAS] router: escalated to the big model: {problem}")
@@ -243,7 +246,7 @@ class Agent:
                 stats["model"] = model                      # the latest one asked
                 if model not in stats["models"]:
                     stats["models"].append(model)
-                print(f"[DAS] model: {model} ({route} route, prefix {_prefix_id(messages, schemas)})")
+                print(f"[DAS] model: {model} ({route} route, prefix {_prefix_id(model, messages, schemas)})")
                 return stream
         return None
 
@@ -293,10 +296,11 @@ class Agent:
         return "".join(said), calls
 
 
-def _prefix_id(messages, schemas):
-    """A short fingerprint of what should be the same on every turn (system prompt and tools).
+def _prefix_id(model, messages, schemas):
+    """A short fingerprint of what should be the same on every turn (model, system prompt and
+    tools). Groq caches per model, so a fallback to another model shows as a new fingerprint.
     Same fingerprint but "cached 0" means the miss was not caused by our request."""
-    fixed = json.dumps([messages[0]["content"], schemas], ensure_ascii=False)
+    fixed = json.dumps([model, messages[0]["content"], schemas], ensure_ascii=False)
     return hashlib.sha256(fixed.encode()).hexdigest()[:8]
 
 

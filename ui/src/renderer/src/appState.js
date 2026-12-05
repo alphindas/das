@@ -7,10 +7,13 @@
 // as plain text (React escapes it). It is never run or treated as HTML.
 
 import { STATE_IDS } from './orb/states'
+import { cleanStartup } from './loading/view'
 
 const MAX_HISTORY = 200
 const MAX_TOOL_CALLS = 100
 const MAX_APPROVALS = 50
+export const NET_SAMPLES = 60
+const SECTIONS = ['system', 'next', 'coding', 'brain', 'chips', 'weather']
 
 export const initialUiState = {
   orbState: 'sleeping',
@@ -24,6 +27,10 @@ export const initialUiState = {
   alert: null, // what is ringing: { id, kind, text }
   followUp: false, // conversation mode: waiting for your next request, no wake word needed
   memories: null, // how many things DAS remembers (null: not told yet)
+  startup: null, // the start-up steps, for the loading screen
+  dashboard: {}, // panel sections from the backend; empty in demo mode (no made-up numbers)
+  netHistory: [], // bytes per second, up + down, for the little graph
+  codingAt: 0, // when the Claude Code section arrived (the screen counts on from there)
   approvals: [], // { id, text, details (optional full text), status: pending | sending | approved | cancelled | expired }
   nextKey: 1
 }
@@ -58,6 +65,24 @@ function setApprovalStatus(ui, id, status) {
   return {
     ...ui,
     approvals: ui.approvals.map((a) => (a.id === id ? { ...a, status } : a))
+  }
+}
+
+// Only the sections in the message change. A section the backend could not read is null.
+function addDashboard(ui, message) {
+  const dashboard = { ...ui.dashboard }
+  for (const name of SECTIONS) {
+    if (!(name in message)) continue
+    const value = message[name]
+    dashboard[name] = value && typeof value === 'object' ? value : null
+  }
+  const net = message.system?.net
+  const sample = Number(net?.up) + Number(net?.down)
+  return {
+    ...ui,
+    dashboard,
+    netHistory: Number.isFinite(sample) ? keepLast([...ui.netHistory, sample], NET_SAMPLES) : ui.netHistory,
+    codingAt: message.coding ? Date.now() : ui.codingAt
   }
 }
 
@@ -121,6 +146,12 @@ function applyMessage(ui, message) {
       return { ...ui, alert }
     }
 
+    case 'startup':
+      return { ...ui, startup: cleanStartup(message) ?? ui.startup }
+
+    case 'dashboard':
+      return addDashboard(ui, message)
+
     case 'follow_up':
       return { ...ui, followUp: message.on === true }
 
@@ -182,6 +213,8 @@ export function uiReducer(ui, action) {
         alert: null, // also sent again, if it is still ringing
         followUp: false,
         memories: null,
+        dashboard: {}, // old numbers would look like current ones
+        netHistory: [],
         approvals: ui.approvals.map((a) =>
           a.status === 'pending' || a.status === 'sending' ? { ...a, status: 'expired' } : a
         )

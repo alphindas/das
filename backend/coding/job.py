@@ -169,6 +169,7 @@ class Manager:
                       "silent": job["silent"], "outcome": "failed", "seconds": 0, "text": "", "spoken": "",
                       "denied": 0, "files": [], "untouched": 0, "head_moved": False}
         job["report"] = report
+        report["ended"] = time.time()               # the dashboard says "12 min ago"
         with self._lock:
             self._job = None
             self.last = report

@@ -78,7 +78,11 @@ A barge-in turn has no `wake` value, and `total` is empty if nothing was spoken.
 | UI state | `ui/src/renderer/src/appState.js` | What each message changes |
 | Real connection | `ui/src/renderer/src/connection/socket.js` | Authenticates, reconnects |
 | Demo | `ui/src/renderer/src/connection/demo.js` | Fake backend that sends the same messages |
-| Orb | `ui/src/renderer/src/orb/` | 20,000 particles, moved on the GPU |
+| Orb | `ui/src/renderer/src/orb/` | 20,000 particles, moved on the GPU; glow; all slow decorative motion (`ambient.js`) |
+| Dashboard panels | `ui/src/renderer/src/panels/` | The panels around the orb (window 900 px or wider) |
+| Loading screen | `ui/src/renderer/src/components/LoadingScreen.jsx`, `loading/` | Shown once, when the app starts |
+| Panel data | `backend/dashboard.py` | Reads the PC, the next alarm, the coding job, usage and weather |
+| Startup steps | `backend/startup.py` | The checklist on the loading screen |
 
 Electron safety settings: `contextIsolation: true`, `nodeIntegration: false`,
 `sandbox: true`, a Content Security Policy that only allows network access to the
@@ -181,6 +185,8 @@ types and unknown states.
 | `{"type":"latency","stage":"stt","ms":640}` | Time for one stage: `wake`, `stt`, `llm_first_token`, `tts_first_audio`, ... |
 | `{"type":"approval","id":"...","text":"Send this email to ...?"}` | Ask for a yes. The text should say exactly what will happen. Also send `state: approval` |
 | `{"type":"approval_resolved","id":"...","ok":false}` | The approval is settled; the UI removes the buttons |
+| `{"type":"startup","percent":62,"done":false,"steps":[{"id","label","essential","status","reason"}]}` | The startup checklist (see "Block 7"). Always the whole list. Sent on connect and on every change |
+| `{"type":"dashboard","system":{...},...}` | Dashboard panels (see "Block 7"). Only the sections that changed; all of them on connect |
 | `{"type":"follow_up","on":true}` | Conversation mode is waiting for the next request (a hint under the captions) |
 | `{"type":"error","message":"..."}` | Error text. Send `state: error` **first**, because changing to any other state clears the message. Always a **friendly sentence** from `backend/errors.py` ("I've hit today's usage limit, try again later."), never the raw API error; the full error goes to the console |
 | `{"type":"notice","text":"..."}` | A banner under the title bar (Google login ending, Sarvam credits low, offline voice, Groq limit). Sent on connect if there is something to say, and again after each turn; an empty text removes it |
@@ -623,3 +629,33 @@ level, flags checked -> yes/no (edit, run) -> job.py: claude -p in the backgroun
   when keys are set; allow-list of fields.
 - `evals/latency_report.py` (from `logs/latency.jsonl`), `evals/wer/` (speech error rate),
   `evals/run_evals.py` (tool choice).
+
+## Block 7: dashboard and loading screen
+
+### `dashboard` message
+`backend/dashboard.py` sends it. Nothing is read while no UI is connected. A value that cannot be
+read is `null` and the screen shows a dash. Counts and times only: no mail subjects, calendar
+titles, reminder texts, network names, project names or tool arguments.
+
+| Section | Contents | Read |
+|---|---|---|
+| `system` | CPU, RAM, battery, bytes/s up and down, Wi-Fi connected and on, Bluetooth on | 2 s awake, 5 s asleep (radios 60 s) |
+| `next` | Kind and time of the next reminder or alarm | 5 s |
+| `coding` | Claude Code job: idle, running (seconds) or last outcome | when it changes |
+| `brain` | Model, route, cache hit, tokens of the last 24 h and the limit, "used up until", Sarvam estimate, last turn as listen / think / speak | after each turn |
+| `chips` | Offline voice, conversation mode, number of memories, jobs found and applied | 2 s |
+| `weather` | Place, temperature, condition, high, rain, when read | 15 min |
+
+### `startup` message
+Steps: `core`, `network`, `wake`, `speech`, `memory`, `google`, `groq`, `tools`. Status: `pending`,
+`running`, `ok`, `warn`, `failed`. Essential: `core`, `wake`, `speech`, `tools`. `done` means every
+essential step is ok and no other step is still waiting or running. The network, Google and Groq
+checks run on their own threads; the Groq one only opens a TLS connection (no API request).
+If the backend cannot start at all, the loading screen uses the app's own `backend:status`.
+
+### UI-only things
+- The `alarm` orb state is not sent by the backend: the UI shows it while an `alert` is ringing,
+  unless the state is `error` or `approval`.
+- Groq usage is counted in `data/groq_usage.json` (`backend/brain/groq_usage.py`), shared with
+  `evals/run_evals.py` through a lock file.
+- Nothing is drawn while the window is hidden or minimized.

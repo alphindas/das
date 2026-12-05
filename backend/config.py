@@ -108,6 +108,10 @@ MODEL_FALLBACK = os.getenv("DAS_MODEL_FALLBACK", "qwen/qwen3.8-27b")     # last:
 # ---------- small state files (gitignored) ----------
 DATA_DIR = PROJECT_DIR / "data"
 GROQ_LIMITS_FILE = DATA_DIR / "groq_limits.json"     # models that used up their day
+GROQ_USAGE_FILE = DATA_DIR / "groq_usage.json"       # tokens used per model in the last 24 h
+# Tokens per day from Groq's rate-limit table. Check yours at console.groq.com/settings/limits
+# and override in .env with GROQ_TPD_<model>, for example GROQ_TPD_gpt-oss-20b=200000.
+GROQ_TPD_DEFAULTS = {"gpt-oss-20b": 200_000, "gpt-oss-120b": 200_000}
 SARVAM_USAGE_FILE = DATA_DIR / "usage.json"          # seconds and characters per day
 EVERYDAY_DB = DATA_DIR / "everyday.db"               # reminders, alarms, timers, notes, to-dos
 FX_CACHE_FILE = DATA_DIR / "fx_rates.json"           # exchange rates (backend/tools/calc.py)

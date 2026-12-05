@@ -34,7 +34,7 @@ from pathlib import Path
 from groq import Groq, RateLimitError
 
 from backend import config, net
-from backend.brain import router
+from backend.brain import groq_usage, router
 from backend.brain.prompts import build_system_prompt, build_time_note
 from backend.tools.executor import Executor
 
@@ -93,6 +93,7 @@ def ask(client, model, route, text, executor, sleep=time.sleep, history=()):
                 **router.model_params(model),
             )
             usage = getattr(response, "usage", None)
+            groq_usage.record(model, usage)        # evals share DAS's daily quota
             if usage is not None:
                 TOKENS.setdefault(route, usage.prompt_tokens)
             message = response.choices[0].message
@@ -237,6 +238,8 @@ def collect(client, commands, runs, executor=None, pause=PAUSE_SECONDS, sleep=ti
                 choice = first_tool_choice(client, c["text"], executor, sleep=sleep, info=info,
                                            history=c.get("history", ()))
             except DailyLimit as limit:
+                # so the dashboard shows "used up", and a restarted DAS skips this model
+                router.Limits(config.GROQ_LIMITS_FILE).mark_used_up(limit.model, limit.wait)
                 done = sum(g != NOT_MEASURED for row in results for g in row)
                 reset = "" if limit.wait is None else f" Groq says to retry in {limit.wait / 60:.0f} minutes."
                 print(f"DAILY LIMIT of {limit.model}: stopped at command #{c['id']} of run {run + 1}, "

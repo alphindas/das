@@ -12,6 +12,7 @@ import re
 import groq
 
 from backend import config
+from backend.brain import groq_usage
 from backend.jobs import pdf, resume, rules, score
 from backend.safety import guard
 from backend.tools.base import ToolError
@@ -68,6 +69,7 @@ def ask_groq(request, client=None, limits=None):
         try:
             reply = client.chat.completions.create(model=model, messages=request, stream=False,
                                                    response_format={"type": "json_object"}, **params)
+            groq_usage.record(model, getattr(reply, "usage", None))     # same daily quota
             return reply.choices[0].message.content or ""
         except groq.APIStatusError as e:
             kind, wait = router.classify_error(e)

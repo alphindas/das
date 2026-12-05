@@ -30,7 +30,8 @@ const STEPS = [
   { state: 'tool', ms: 5500 },
   { state: 'speaking', ms: 6500 },
   { state: 'approval', ms: 7000 },
-  { state: 'error', ms: 4500 }
+  { state: 'error', ms: 4500 },
+  { state: 'alarm', ms: 5000 }
 ]
 
 // A random-looking, speech-like volume between 0 and 1.
@@ -61,6 +62,7 @@ export function createDemoSource({ onMessage, onPaused }) {
     clearInterval(levelTimer)
     onMessage({ type: 'levels', mic: 0, speech: 0 })
     onMessage({ type: 'tokens', rate: 0 })
+    onMessage({ type: 'alert_end', id: 'demo-alarm' })
     // An approval nobody answered counts as "no".
     resolveApproval(false)
   }
@@ -141,7 +143,12 @@ export function createDemoSource({ onMessage, onPaused }) {
     const step = STEPS[index]
 
     // The tool state is sent by playScript, together with the tool's name.
-    if (step.state !== 'tool') onMessage({ type: 'state', state: step.state })
+    // "alarm" is not a backend state: while something rings the backend says "speaking" and
+    // sends an alert, and the screen shows the alarm look.
+    if (step.state === 'alarm') {
+      onMessage({ type: 'state', state: 'speaking' })
+      onMessage({ type: 'alert', id: 'demo-alarm', kind: 'alarm', text: 'Demo alarm' })
+    } else if (step.state !== 'tool') onMessage({ type: 'state', state: step.state })
     playScript(step.state)
 
     if (!paused) scheduleNext(step.ms)

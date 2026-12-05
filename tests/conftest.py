@@ -17,6 +17,7 @@ def no_real_state_files(monkeypatch, tmp_path):
     from backend.observability.usage import SarvamUsage
 
     monkeypatch.setattr(config, "GROQ_LIMITS_FILE", tmp_path / "groq_limits.json")
+    monkeypatch.setattr(config, "GROQ_USAGE_FILE", tmp_path / "groq_usage.json")
     monkeypatch.setattr(config, "SARVAM_USAGE_FILE", tmp_path / "usage.json")
     monkeypatch.setattr(config, "EVERYDAY_DB", tmp_path / "everyday.db")
     monkeypatch.setattr(config, "FX_CACHE_FILE", tmp_path / "fx_rates.json")
@@ -168,10 +169,18 @@ def memory_model(monkeypatch):
     fake = FakeEmbed()
     monkeypatch.setattr(embed, "vector", fake.vector)
     monkeypatch.setattr(embed, "load", lambda: fake.ready)
-    monkeypatch.setattr(embed, "load_in_background", lambda then=None: None)
+    monkeypatch.setattr(embed, "load_in_background", lambda then=None, failed=None: None)
     monkeypatch.setattr(embed, "is_installed", lambda: fake.installed)
     monkeypatch.setattr(config, "BRIEFING_AUTO", False)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def no_startup_checks(monkeypatch):
+    """Tests never look at the real network, Groq or Google login while "starting"."""
+    from backend import startup
+
+    monkeypatch.setattr(startup, "run_checks", lambda report: None)
 
 
 @pytest.fixture(autouse=True)

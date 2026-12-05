@@ -98,6 +98,12 @@ def list_reminders():
     return "\n".join(f"{r['id']}: {describe_alert(r)}" for r in rows[:30])
 
 
+def next_pending_alert():
+    """The next alarm, timer or reminder, however far away, or None (for the dashboard)."""
+    rows = db.alerts("pending")
+    return min(rows, key=lambda r: when.from_iso(r["due_at"])) if rows else None
+
+
 def prepare_cancel(args):
     row = pick_one(args["which"], _active(), describe_alert,
                    lambda r: f"{_KIND_WORDS[r['kind']]} {r['text']} {describe_alert(r)}")

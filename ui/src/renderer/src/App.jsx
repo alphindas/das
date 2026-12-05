@@ -12,6 +12,13 @@ import AlertBar from './components/AlertBar'
 import SidePanel from './components/SidePanel'
 import Settings from './components/Settings'
 import TextInput from './components/TextInput'
+import OrbRings from './components/OrbRings'
+import SystemPanel from './panels/SystemPanel'
+import RightColumn from './panels/RightPanels'
+import BrainStrip from './panels/BrainStrip'
+import LoadingScreen from './components/LoadingScreen'
+import useLaunch from './loading/useLaunch'
+import { loadingView } from './loading/view'
 
 const STATUS_NOTES = {
   offline: 'Backend offline, retrying…',
@@ -20,9 +27,33 @@ const STATUS_NOTES = {
   online: ''
 }
 
+const DASHBOARD_WIDTH = '(min-width: 900px)'
+const BOOT_MILLISECONDS = 900 // the wake / start-up animation; it only draws, nothing waits
+
 function clamp01(value) {
   const number = Number(value)
   return Number.isFinite(number) ? Math.min(1, Math.max(0, number)) : 0
+}
+
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const list = window.matchMedia(query)
+    const changed = () => setMatches(list.matches)
+    list.addEventListener('change', changed)
+    return () => list.removeEventListener('change', changed)
+  }, [query])
+  return matches
+}
+
+// Is the window on screen? Nothing is drawn while it is not.
+function useWindowVisible() {
+  const [visible, setVisible] = useState(true)
+  useEffect(() => {
+    window.das.isWindowVisible().then(setVisible)
+    return window.das.onWindowVisible(setVisible)
+  }, [])
+  return visible
 }
 
 export default function App() {
@@ -38,6 +69,13 @@ export default function App() {
   const answeredRef = useRef(new Set()) // approval ids already answered
   // Fast-changing values the orb reads every frame. Not React state on purpose.
   const liveRef = useRef({ mic: 0, speech: 0, tokenRate: 0, levelsAt: 0, fps: 0 })
+
+  const wide = useMediaQuery(DASHBOARD_WIDTH) // dashboard layout or compact
+  const visible = useWindowVisible()
+  const reduced = settings?.reducedEffects === true
+  // Each wake (and the first showing) plays the short boot animation.
+  const [bootCount, setBootCount] = useState(0)
+  const [booting, setBooting] = useState(true)
 
   // Desktop settings are owned by the Electron main process.
   useEffect(() => {
@@ -117,7 +155,7 @@ export default function App() {
     }
   }, [demo])
 
-  // Keys: Esc closes panels. In demo mode, 1-8 jump to a state and Space pauses.
+  // Keys: Esc closes panels. In demo mode, 1-9 jump to a state and Space pauses.
   useEffect(() => {
     function onKeyDown(event) {
       if (event.key === 'Escape') {
@@ -127,7 +165,7 @@ export default function App() {
       if (!demo || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
       if (event.target.closest('input[type="text"]')) return // typing, not demo keys
 
-      if (event.key >= '1' && event.key <= '8') {
+      if (event.key >= '1' && event.key <= '9') {
         sourceRef.current?.jumpTo(Number(event.key) - 1)
       } else if (event.key === ' ' && !event.target.closest('button, input, select')) {
         event.preventDefault()
@@ -187,7 +225,9 @@ export default function App() {
   // though there is no connection to tell us. (When it is running again its own state takes over.)
   const backendDown =
     !demo && status !== 'online' && ['waiting', 'failed', 'config'].includes(backend.state)
-  const orbState = backendDown ? 'error' : ui.orbState
+  let orbState = backendDown ? 'error' : ui.orbState
+  // Something is ringing: the alarm look, unless something more important is showing.
+  if (ui.alert && orbState !== 'error' && orbState !== 'approval') orbState = 'alarm'
   const errorMessage = backendDown ? backend.message : ui.errorMessage
 
   // Tell the main process the orb state, so "Pop up when DAS wakes" can show the window.
@@ -195,8 +235,19 @@ export default function App() {
     if (!demo && status === 'online') window.das.reportOrbState(ui.orbState)
   }, [demo, status, ui.orbState])
 
+  useEffect(() => {
+    if (ui.orbState === 'waking') setBootCount((count) => count + 1)
+  }, [ui.orbState])
+
+  useEffect(() => {
+    setBooting(true)
+    const timer = setTimeout(() => setBooting(false), BOOT_MILLISECONDS)
+    return () => clearTimeout(timer)
+  }, [bootCount])
+
   const stateInfo = STATES[stateIndex(orbState)]
   const waiting = ui.approvals.filter((a) => a.status === 'pending' || a.status === 'sending')
+  const animate = !reduced && visible && orbState !== 'sleeping'
 
   let note = STATUS_NOTES[status] ?? ''
   if (status !== 'online' && status !== 'demo') {
@@ -204,20 +255,41 @@ export default function App() {
     else if (backend.state === 'external') note = 'Using the DAS that is already running.'
   }
   if (status === 'demo') {
-    note = demoPaused ? 'Demo paused · Space resumes · 1–8 jump' : 'Demo · 1–8 jump · Space pauses'
+    note = demoPaused ? 'Demo paused · Space resumes · 1–9 jump' : 'Demo · 1–9 jump · Space pauses'
   }
 
   function togglePanel(name) {
     setOpenPanel((current) => (current === name ? null : name))
   }
 
+  // The loading screen, once per app start. When it goes, the orb gathers and the panels
+  // slide in: the same short animation as a wake.
+  const launch = useLaunch({
+    settings,
+    startup: ui.startup,
+    status,
+    orbState,
+    ringing: Boolean(ui.alert),
+    waiting: waiting.length,
+    onLeave: () => setBootCount((count) => count + 1)
+  })
+  const launching = launch === 'loading'
+
+  const classes = ['app', wide && 'wide', reduced && 'reduced', booting && 'booting', !visible && 'unseen',
+    launching && 'launching']
+
   return (
-    <div className="app" data-state={orbState} style={{ '--accent': stateInfo.color }}>
+    <div className={classes.filter(Boolean).join(' ')} data-state={orbState} style={{ '--accent': stateInfo.color }}>
+      <div className="backdrop" aria-hidden="true">
+        <div className="dust" />
+      </div>
       <TitleBar
         demo={Boolean(demo)}
         openPanel={openPanel}
         waitingCount={waiting.length}
         onToggle={togglePanel}
+        wide={wide}
+        chips={ui.dashboard.chips}
       />
 
       {ui.notice && <p className="notice-bar">{ui.notice}</p>}
@@ -227,23 +299,65 @@ export default function App() {
           another one in Settings.
         </p>
       )}
-      <main className="stage">
-        <div className="orb-area">
-          <div className="halo" />
-          <Orb state={orbState} liveRef={liveRef} />
-          <ToolIcon tool={ui.tool} visible={orbState === 'tool'} />
-        </div>
 
-        <div className="status">
-          <span className="status-label">{stateInfo.label}</span>
-          <span className="status-note">{note}</span>
-        </div>
+      <div className="body">
+        {wide && (
+          <aside className="column left">
+            <SystemPanel system={ui.dashboard.system} history={ui.netHistory} animate={animate} />
+          </aside>
+        )}
 
-        <AlertBar alert={ui.alert} onAction={actOnAlert} />
-        <ApprovalBar waiting={waiting} onAnswer={answerApproval} onChoose={chooseAnswer} />
-        <Captions history={ui.history} errorMessage={errorMessage} followUp={ui.followUp} />
-        <TextInput connected={status === 'online' || status === 'demo'} onSend={sendText} />
-      </main>
+        <main className="stage">
+          <div className="orb-area">
+            <div className="orb-glow" />
+            <div className="halo" />
+            {settings && (
+              <Orb
+                state={launching && !backendDown ? 'sleeping' : orbState}
+                loading={launching}
+                liveRef={liveRef}
+                visible={visible}
+                reduced={reduced}
+                bootCount={bootCount}
+              />
+            )}
+            <OrbRings state={orbState} tool={ui.tool} />
+            <ToolIcon tool={ui.tool} visible={orbState === 'tool'} />
+          </div>
+
+          <div className="status">
+            <span className="status-note">{note}</span>
+          </div>
+
+          <div className="asks">
+            <AlertBar alert={ui.alert} onAction={actOnAlert} />
+            <ApprovalBar waiting={waiting} onAnswer={answerApproval} onChoose={chooseAnswer} />
+          </div>
+          <Captions history={ui.history} errorMessage={errorMessage} followUp={ui.followUp} />
+          <TextInput connected={status === 'online' || status === 'demo'} onSend={sendText} />
+        </main>
+
+        {wide && (
+          <RightColumn dashboard={ui.dashboard} codingAt={ui.codingAt} visible={visible} animate={animate} />
+        )}
+      </div>
+
+      {wide && (
+        <div className="brain-glow">
+          <BrainStrip brain={ui.dashboard.brain} visible={visible} animate={animate} />
+        </div>
+      )}
+
+      <div className="vignette" aria-hidden="true" />
+
+      {settings && launch !== 'over' && (
+        <LoadingScreen
+          view={loadingView(ui.startup, backend, status)}
+          leaving={launch === 'leaving'}
+          reduced={reduced}
+          visible={visible}
+        />
+      )}
 
       {openPanel === 'activity' && (
         <SidePanel

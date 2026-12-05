@@ -1,4 +1,10 @@
 // Custom title bar (the window has no Windows frame). Dragging it moves the window.
+// In the dashboard layout it also holds the status chips.
+
+import TopChips from '../panels/TopChips'
+
+const SMALLER = 'M3 5h18v14H3z M13 11h6v6h-6z' // switch to the compact window
+const BIGGER = 'M3 5h18v14H3z M8 5v14 M16 5v14' // switch to the dashboard
 
 function IconButton({ label, path, active, badge, onClick, className = '' }) {
   return (
@@ -17,12 +23,19 @@ function IconButton({ label, path, active, badge, onClick, className = '' }) {
   )
 }
 
-export default function TitleBar({ demo, openPanel, waitingCount, onToggle }) {
+export default function TitleBar({ demo, openPanel, waitingCount, onToggle, wide, chips }) {
   return (
     <header className="title-bar">
       <span className="brand">DAS</span>
       {demo && <span className="demo-badge">DEMO</span>}
       <span className="spacer" />
+      {wide && <TopChips chips={chips} />}
+      {wide && <span className="spacer" />}
+      <IconButton
+        label={wide ? 'Compact window' : 'Dashboard'}
+        path={wide ? SMALLER : BIGGER}
+        onClick={() => window.das.setSetting('windowMode', wide ? 'compact' : 'dashboard')}
+      />
       <IconButton
         label="Activity"
         path="M4 6h16 M4 12h16 M4 18h10"

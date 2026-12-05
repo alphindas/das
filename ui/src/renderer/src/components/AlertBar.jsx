@@ -7,7 +7,7 @@ export default function AlertBar({ alert, onAction }) {
   if (!alert) return null
 
   return (
-    <section className="approval-bar" key={alert.id}>
+    <section className="approval-bar alert-bar" key={alert.id}>
       <p className="approval-text">{alert.text || TITLES[alert.kind]}</p>
       <div className="approval-buttons">
         <button type="button" className="approve" onClick={() => onAction(alert.id, 'stop')}>

@@ -9,7 +9,7 @@ import pytest
 
 from backend import config, main
 from backend.brain import router
-from backend.brain.agent import HISTORY_KEEP, HISTORY_MESSAGES, Agent
+from backend.brain.agent import HISTORY_KEEP, HISTORY_MESSAGES, Agent, _prefix_id
 from backend.tools.base import Tool
 from backend.tools.executor import Executor, ToolContext
 
@@ -101,6 +101,13 @@ def test_each_request_logs_a_prefix_id_that_stays_the_same(monkeypatch, capsys):
     turn(agent, "hello again", Executor())
     ids = [line.split("prefix ")[1] for line in capsys.readouterr().out.splitlines() if "prefix " in line]
     assert len(ids) == 2 and ids[0] == ids[1]
+
+
+def test_another_model_gets_another_prefix_id():
+    messages = [{"role": "system", "content": "You are DAS."}]
+    small = _prefix_id("openai/gpt-oss-20b", messages, None)
+    assert small == _prefix_id("openai/gpt-oss-20b", messages, None)
+    assert small != _prefix_id("openai/gpt-oss-120b", messages, None)
 
 
 # ---------------------------------------------------------------- one confirmation, not two
