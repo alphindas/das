@@ -1,0 +1,101 @@
+{
+  "engine": "sarvam saaras:v4",
+  "set": "heldout",
+  "sentences": 10,
+  "words": 27,
+  "word_errors": 24,
+  "wer": 0.8888888888888888,
+  "cer": 0.375,
+  "exact_sentences": 0,
+  "normalized": {
+    "sentences": 10,
+    "words": 27,
+    "word_errors": 14,
+    "wer": 0.5185185185185185,
+    "cer": 0.04888888888888889,
+    "exact_sentences": 3
+  },
+  "missing": [],
+  "clips": [
+    {
+      "number": 1,
+      "reference": "alarm ഓഫാക്കിയേക്കൂ",
+      "heard": "അലാം ഓഫ് ആക്കി കേൾക്കൂ.",
+      "lang": "ml-IN",
+      "wer": 2.0,
+      "ms": 1047
+    },
+    {
+      "number": 2,
+      "reference": "volume തീരെ താഴ്ത്തണം",
+      "heard": "വോളിയം തീരെ താഴ്ത്താം.",
+      "lang": "ml-IN",
+      "wer": 0.6666666666666666,
+      "ms": 1072
+    },
+    {
+      "number": 3,
+      "reference": "Chrome വേഗം അടച്ചേക്ക്",
+      "heard": "ക്രോം വേഗം അടച്ചേക്ക്.",
+      "lang": "ml-IN",
+      "wer": 0.3333333333333333,
+      "ms": 1002
+    },
+    {
+      "number": 4,
+      "reference": "battery തീരാറായോ",
+      "heard": "ബാറ്ററി തീരാറായോ?",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 916
+    },
+    {
+      "number": 5,
+      "reference": "നാട്ടിലെ weather പറഞ്ഞുതരാമോ",
+      "heard": "നാട്ടിലെ വെതർ പറഞ്ഞു തരുമോ?",
+      "lang": "ml-IN",
+      "wer": 1.0,
+      "ms": 1110
+    },
+    {
+      "number": 6,
+      "reference": "WiFi വീണ്ടും ഓണാക്കണം",
+      "heard": "വൈഫൈ വീണ്ടും ഓൺ ആക്കണം.",
+      "lang": "ml-IN",
+      "wer": 1.0,
+      "ms": 901
+    },
+    {
+      "number": 7,
+      "reference": "screenshot സൂക്ഷിച്ചുവെച്ചേക്ക്",
+      "heard": "സ്ക്രീൻഷോട്ട് സൂക്ഷിച്ചു വെച്ചേക്ക്.",
+      "lang": "ml-IN",
+      "wer": 1.5,
+      "ms": 1006
+    },
+    {
+      "number": 8,
+      "reference": "email തുറന്നുനോക്കി ചുരുക്കം പറയാമോ",
+      "heard": "ഇമെയിൽ തുറന്നു നോക്കി ചുരുക്കം പറയാമോ?",
+      "lang": "ml-IN",
+      "wer": 0.75,
+      "ms": 938
+    },
+    {
+      "number": 9,
+      "reference": "timer നിർത്തിക്കോളൂ",
+      "heard": "ടൈമർ നിർത്തിക്കോളൂ.",
+      "lang": "ml-IN",
+      "wer": 0.5,
+      "ms": 967
+    },
+    {
+      "number": 10,
+      "reference": "Friday meeting മാറ്റിവയ്ക്കണം",
+      "heard": "ഫ്രൈഡേ മീറ്റിംഗ് മാറ്റിവെക്കണം.",
+      "lang": "ml-IN",
+      "wer": 1.0,
+      "ms": 1009
+    }
+  ]
+}

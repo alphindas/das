@@ -18,12 +18,25 @@ and YouTube; long-term memory and a morning briefing; job search with a tailored
 "ask Claude Code to..." in your own projects.
 
 ## Numbers
+
+### Malayalam speech to text
+| Test set (recorded 5 Dec 2026) | **CER normalized** | CER raw | WER normalized | WER raw |
+|---|---:|---:|---:|---:|
+| 30 sentences, 148 words (mapping **fitted on these**) | **1.3 %** | 39.4 % | 5.0 % | 44.6 % |
+| Held-out: 10 new sentences, 27 words | **4.9 %** | 37.5 % | 51.9 % | 88.9 % |
+
+- **Why characters lead:** Malayalam words join and split freely ("ഓണാക്കണം" / "ഓൺ ആക്കണം"). WER counts
+  one such split as two errors, so it is unstable, especially on 27 words. CER here ignores spaces.
+- **Raw** counts an English word written in Malayalam letters ("alarm" / "അലാറം") as wrong.
+  **Normalized** accepts the pairs listed in `evals/wer/run_wer.py`. The list was written from the
+  first set and then frozen; the held-out sentences use the same English words with new Malayalam
+  words, so they say nothing about English words outside the list.
+- One speaker, one microphone, Sarvam saaras:v4. Result files are in `evals/wer/`.
+
+### Tool choice and speed
 | What | Result | How it was measured |
 |---|---|---|
 | Right tool chosen | **TBD** % of 102 commands (date TBD) | `evals/run_evals.py`, one run, text only (10 are real speech-to-text output); tools not run |
-| Malayalam word error rate, raw | **44.6 %** (CER 39.4 %) | 30 recorded commands, 148 words, one speaker, Sarvam saaras:v4, 5 Dec 2026, `evals/wer/` |
-| The same, normalized | **5.0 %** (CER 1.3 %) | English words written in Malayalam letters, and joined endings, count as right (**mapping fitted on these same clips** (`evals/wer/run_wer.py`, now frozen) |
-| Held-out: 10 new sentences, raw / normalized | **TBD** / **TBD** % | new Malayalam words, same English words as the mapping; `evals/wer/sentences_heldout.txt`, not yet recorded |
 | Stop talking -> first sound, p50 / p95 (since the IPv4 fix, 5 Dec 2026) | **TBD** / **TBD** ms, n = **TBD** | `evals/latency_report.py` |
 | The same, all turns 2-5 Dec 2026 | 5337 / 9731 ms, n = 173 | includes older code and the network fault below |
 
@@ -74,7 +87,7 @@ job scoring run on the PC.
 - The wake word is currently "Hey Jarvis"; a custom "Hey DAS" model is not trained.
 - Free tiers: Groq has daily and per-minute limits, and DAS then uses a weaker model or stops.
 - Tool-choice accuracy is measured on typed text, so speech mistakes are not in it. The speech test
-  is 30 sentences by one speaker. Neither is a benchmark.
+  is 40 sentences by one speaker. Neither is a benchmark.
 - The injection warning matches known wording and can be fooled; the approval gate is the real
   protection, and it depends on you reading the question.
 - A Claude Code job at level "run" is not a sandbox: tests execute the project's code.

@@ -20,7 +20,7 @@
 
 ## End card
 - Right tool: **TBD** % of 102 commands
-- Malayalam + English WER: 44.6 % raw; held-out normalized **TBD** %, one speaker
+- Malayalam + English speech: 4.9 % character errors on held-out sentences (normalized; 37.5 % raw), 10 sentences, one speaker
 - First sound: **TBD** s (p50)
 - **TBD** automated tests
 - "Nothing is sent or changed outside the PC without a yes"

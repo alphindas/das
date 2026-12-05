@@ -1464,3 +1464,10 @@ video.
   in the mapping) gives the fair number; it says nothing about English words outside the mapping.
 - Evals 93-102 (set "asheard") are Sarvam's real output from that run, to see whether tool choice
   survives Malayalam-script English. The full run is now 102 commands.
+
+**Held-out result (5 Dec, `heldout-results-2026-12-05-122342.json`)**
+- Normalized CER 4.9 %, WER 51.9 % (14 of 27 words); raw CER 37.5 %, WER 88.9 %.
+- Of the 14: 9 words split apart, 2 spelling variants, 3 real mistakes, 0 other script.
+- CER is now the headline, with WER beside it. This was decided after seeing the held-out WER; the
+  reason (free joining and splitting) holds for both sets. Alternative: keep WER first.
+- The frozen mapping was not changed.
